@@ -69,5 +69,15 @@ jobs:
             echo "Applying $migration"
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
           done
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install backend dependencies
+        run: npm install
       - name: Verify Finance schema objects and permissions
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/finance-schema-smoke.sql
+      - name: Build API for integration tests
+        run: npm run build
+      - name: Run Finance API integration tests
+        run: NODE_ENV=test npm run test:finance-integration
