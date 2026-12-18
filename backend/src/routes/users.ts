@@ -109,6 +109,25 @@ usersRouter.get('/admins/history', requireAuth, requirePermission('admins.read')
   } catch (error) { next(error); }
 });
 
+// Administrator-only directory of staff and HOD accounts, scoped to the signed-in institution.
+usersRouter.get('/staff', requireAuth, requirePermission('staff.read'), async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT u.id, u.username, u.full_name, u.status, u.created_at,
+              r.code AS role_code, d.id AS department_id, d.name AS department_name
+       FROM users u
+       JOIN user_roles ur ON ur.user_id = u.id
+       JOIN roles r ON r.id = ur.role_id AND r.institution_id = u.institution_id
+       LEFT JOIN user_departments ud ON ud.user_id = u.id
+       LEFT JOIN departments d ON d.id = ud.department_id AND d.institution_id = u.institution_id
+       WHERE u.institution_id = $1 AND r.code IN ('hod', 'staff')
+       ORDER BY d.name NULLS LAST, u.full_name`,
+      [req.session.user!.institutionId]
+    );
+    res.json({ staff: result.rows });
+  } catch (error) { next(error); }
+});
+
 // Only the institution owner can create another administrator.
 usersRouter.post('/admins', requireAuth, requirePermission('admins.create'), async (req, res, next) => {
   const parsed = adminSchema.safeParse(req.body);
