@@ -53,6 +53,10 @@ No default owner, admin, password or public account-registration endpoint is pro
 - No role or department self-selection is accepted at login.
 - Do not deploy with development secrets or use real institutional data until deployment, TLS, backup/restore, CSRF review, account provisioning, monitoring and security testing are complete.
 
+## Owner dashboard
+
+The institution owner can view administrator accounts, create administrator accounts and review the latest administrator-registration audit events from the Owner Dashboard. Apply migration `003_owner_dashboard.sql`; existing owner sessions must sign out and sign back in to refresh permissions.
+
 ## Not yet implemented
 
 This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, full audit event service, password reset/MFA, campus scoping and automated tests remain to be implemented. Account provisioning endpoints are implemented but have not yet been runtime-tested. The static frontend now calls the backend login, session restore and logout endpoints; its student/finance/academic records remain browser-local prototype data and are not backed by PostgreSQL. The static frontend still uses prototype storage for student/finance/academic data; account provisioning is API-only and has no management UI yet.
