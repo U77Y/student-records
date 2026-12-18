@@ -205,6 +205,7 @@ try {
   await hodPage.getByText('verified', { exact: true }).waitFor();
 
   await hodPage.locator('#financeStatus').selectOption('');
+  await hodPage.locator('#financeSearch').fill('');
   await hodPage.locator('[data-action="finance-add-payment"]').click();
   await hodPage.locator('input[name="studentReference"]').fill('BROWSER-HOD-SELF-001');
   await hodPage.locator('input[name="studentName"]').fill('Browser HOD Self Review');
