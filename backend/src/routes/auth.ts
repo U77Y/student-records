@@ -1,0 +1,99 @@
+import { Router } from 'express';
+import bcrypt from 'bcryptjs';
+import rateLimit from 'express-rate-limit';
+import { z } from 'zod';
+import { pool } from '../db';
+import { requireAuth } from '../middleware/auth';
+
+export const authRouter = Router();
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'TOO_MANY_LOGIN_ATTEMPTS' }
+});
+
+const loginSchema = z.object({
+  username: z.string().trim().min(1).max(100),
+  password: z.string().min(1).max(200)
+});
+
+authRouter.post('/login', loginLimiter, async (req, res, next) => {
+  try {
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ error: 'INVALID_LOGIN_INPUT' });
+
+    const username = parsed.data.username.toLowerCase();
+    const result = await pool.query(
+      `SELECT u.id, u.institution_id, u.username, u.full_name, u.password_hash,
+              u.status, u.is_active
+       FROM users u
+       WHERE lower(u.username) = $1
+       LIMIT 1`,
+      [username]
+    );
+    const account = result.rows[0];
+
+    // Use a generic error so the endpoint does not reveal whether a username exists.
+    if (!account || !account.is_active || account.status !== 'active') {
+      return res.status(401).json({ error: 'INVALID_USERNAME_OR_PASSWORD' });
+    }
+
+    const passwordOk = await bcrypt.compare(parsed.data.password, account.password_hash);
+    if (!passwordOk) return res.status(401).json({ error: 'INVALID_USERNAME_OR_PASSWORD' });
+
+    const access = await pool.query(
+      `SELECT
+         COALESCE(array_agg(DISTINCT r.code) FILTER (WHERE r.code IS NOT NULL), '{}') AS role_codes,
+         COALESCE(array_agg(DISTINCT d.id) FILTER (WHERE d.id IS NOT NULL), '{}') AS department_ids,
+         COALESCE(array_agg(DISTINCT p.code) FILTER (WHERE p.code IS NOT NULL), '{}') AS permissions
+       FROM users u
+       LEFT JOIN user_roles ur ON ur.user_id = u.id
+       LEFT JOIN roles r ON r.id = ur.role_id AND r.institution_id = u.institution_id
+       LEFT JOIN user_departments ud ON ud.user_id = u.id
+       LEFT JOIN departments d ON d.id = ud.department_id AND d.institution_id = u.institution_id
+       LEFT JOIN role_permissions rp ON rp.role_id = r.id
+       LEFT JOIN permissions p ON p.id = rp.permission_id
+       WHERE u.id = $1
+       GROUP BY u.id`,
+      [account.id]
+    );
+    const grants = access.rows[0] ?? { role_codes: [], department_ids: [], permissions: [] };
+
+    await new Promise<void>((resolve, reject) => {
+      req.session.regenerate((error) => error ? reject(error) : resolve());
+    });
+
+    req.session.user = {
+      id: account.id,
+      institutionId: account.institution_id,
+      username: account.username,
+      fullName: account.full_name,
+      roleCodes: grants.role_codes,
+      departmentIds: grants.department_ids,
+      permissions: grants.permissions
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      req.session.save((error) => error ? reject(error) : resolve());
+    });
+
+    res.json({ user: req.session.user });
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.get('/me', requireAuth, (req, res) => {
+  res.json({ user: req.session.user });
+});
+
+authRouter.post('/logout', requireAuth, (req, res, next) => {
+  req.session.destroy((error) => {
+    if (error) return next(error);
+    res.clearCookie(process.env.SESSION_COOKIE_NAME || 'nemahai.sid');
+    res.status(204).end();
+  });
+});
