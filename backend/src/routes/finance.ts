@@ -5,6 +5,17 @@ import { requireAuth, requirePermission } from '../middleware/auth';
 
 export const financeRouter = Router();
 
+// NUMERIC(14,2) values stay as decimal strings throughout aggregation.
+function addMoney(left: string, right: string): string {
+  const toCents = (value: string): bigint => {
+    const match = /^(\\d+)(?:\\.(\\d{1,2}))?$/.exec(value);
+    if (!match) throw new Error('Invalid TZS decimal amount');
+    return BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0'));
+  };
+  const cents = toCents(left) + toCents(right);
+  return String(cents / 100n) + '.' + String(cents % 100n).padStart(2, '0');
+}
+
 const paymentSchema = z.object({
   studentReference: z.string().trim().min(1).max(100),
   studentName: z.string().trim().min(2).max(180),
@@ -87,32 +98,32 @@ financeRouter.get('/summary', requireAuth, requirePermission('finance.payments.r
       recordCount: 0, verifiedCount: 0, pendingCount: 0, rejectedCount: 0,
       totalSubmittedAmount: '0', verifiedAmount: '0', pendingAmount: '0', rejectedAmount: '0'
     };
-    const methods = new Map<string, { paymentMethod: string; recordCount: number; verifiedCount: number; pendingCount: number; rejectedCount: number; totalSubmittedAmount: number; verifiedAmount: number; pendingAmount: number; rejectedAmount: number }>();
+    const methods = new Map<string, { paymentMethod: string; recordCount: number; verifiedCount: number; pendingCount: number; rejectedCount: number; totalSubmittedAmount: string; verifiedAmount: string; pendingAmount: string; rejectedAmount: string }>();
     for (const row of result.rows) {
       const count = Number(row.record_count);
-      const amount = Number(row.amount);
+      const amount = String(row.amount);
       totals.recordCount += count;
-      totals.totalSubmittedAmount = String(Number(totals.totalSubmittedAmount) + amount);
+      totals.totalSubmittedAmount = addMoney(totals.totalSubmittedAmount, amount);
       if (row.status === 'verified') {
         totals.verifiedCount += count;
-        totals.verifiedAmount = String(Number(totals.verifiedAmount) + amount);
+        totals.verifiedAmount = addMoney(totals.verifiedAmount, amount);
       } else if (row.status === 'pending') {
         totals.pendingCount += count;
-        totals.pendingAmount = String(Number(totals.pendingAmount) + amount);
+        totals.pendingAmount = addMoney(totals.pendingAmount, amount);
       } else if (row.status === 'rejected') {
         totals.rejectedCount += count;
-        totals.rejectedAmount = String(Number(totals.rejectedAmount) + amount);
+        totals.rejectedAmount = addMoney(totals.rejectedAmount, amount);
       }
       let method = methods.get(row.payment_method);
       if (!method) {
-        method = { paymentMethod: row.payment_method, recordCount: 0, verifiedCount: 0, pendingCount: 0, rejectedCount: 0, totalSubmittedAmount: 0, verifiedAmount: 0, pendingAmount: 0, rejectedAmount: 0 };
+        method = { paymentMethod: row.payment_method, recordCount: 0, verifiedCount: 0, pendingCount: 0, rejectedCount: 0, totalSubmittedAmount: '0.00', verifiedAmount: '0.00', pendingAmount: '0.00', rejectedAmount: '0.00' };
         methods.set(row.payment_method, method);
       }
       method.recordCount += count;
-      method.totalSubmittedAmount += amount;
-      if (row.status === 'verified') { method.verifiedCount += count; method.verifiedAmount += amount; }
-      else if (row.status === 'pending') { method.pendingCount += count; method.pendingAmount += amount; }
-      else if (row.status === 'rejected') { method.rejectedCount += count; method.rejectedAmount += amount; }
+      method.totalSubmittedAmount = addMoney(method.totalSubmittedAmount, amount);
+      if (row.status === 'verified') { method.verifiedCount += count; method.verifiedAmount = addMoney(method.verifiedAmount, amount); }
+      else if (row.status === 'pending') { method.pendingCount += count; method.pendingAmount = addMoney(method.pendingAmount, amount); }
+      else if (row.status === 'rejected') { method.rejectedCount += count; method.rejectedAmount = addMoney(method.rejectedAmount, amount); }
     }
     const monthlyResult = await pool.query(
       `SELECT to_char(date_trunc('month', p.payment_date), 'YYYY-MM') AS month,
