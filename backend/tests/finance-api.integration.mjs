@@ -338,6 +338,19 @@ try {
     ['finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.verified', 'finance.payment.rejected'].sort()
   );
 
+  await pool.query(
+    `INSERT INTO finance_payments
+      (institution_id, department_id, student_reference, student_name, amount, currency, payment_method, payment_reference, payment_date, submitted_by)
+     VALUES ($1,$2,'MONTHLY-TEST-001','Monthly Trend Test',90000,'TZS','cash','MONTHLY-NOV-2026','2026-11-20',$3)`,
+    [fixtures.institution, fixtures.finance, fixtures.staffId]
+  );
+  const multiMonthSummary = await request('/api/finance/summary?dateFrom=2026-11-01&dateTo=2026-12-31', { cookie: hodCookie });
+  assert.equal(multiMonthSummary.response.status, 200);
+  assert.deepEqual(multiMonthSummary.data.monthly.map((row) => row.month), ['2026-11', '2026-12'], 'Monthly rows must be ordered chronologically');
+  assert.equal(Number(multiMonthSummary.data.monthly[0].pendingAmount), 90000, 'November pending payment must not be counted as verified revenue');
+  assert.equal(Number(multiMonthSummary.data.monthly[0].verifiedAmount), 0);
+  assert.equal(Number(multiMonthSummary.data.monthly[1].verifiedAmount), 250000, 'December verified revenue must remain separate');
+
   console.log('Finance API integration tests: PASS');
   console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
 } finally {
