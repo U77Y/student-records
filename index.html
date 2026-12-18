@@ -79,6 +79,8 @@ function renderFinanceRows(){
  const canReview=apiUser?.permissions?.includes('finance.payments.review')&&(apiUser?.roleCodes||[]).includes('hod');
  $('#financeResultCount').textContent='Showing '+rows.length+' of '+financeRows.length+' loaded records (maximum 250 latest records).';
  host.innerHTML=rows.length?table(['Date received','Student reference','Student name','Amount (TZS)','Method','Transaction ref','Payment date','Status','Submitted by','Review'],rows.map(x=>'<tr><td>'+esc(new Date(x.created_at).toLocaleString())+'</td><td><b>'+esc(x.student_reference)+'</b></td><td>'+esc(x.student_name)+'</td><td>'+money(x.amount)+'</td><td>'+esc(x.payment_method)+'</td><td>'+esc(x.payment_reference||'—')+'</td><td>'+esc(String(x.payment_date).slice(0,10))+'</td><td><span class="status '+(x.status==='verified'?'active':x.status==='rejected'?'danger':'pending')+'">'+esc(x.status)+'</span></td><td>'+esc(x.submitted_by_name||'—')+'</td><td><button class="btn small" data-finance-history="'+esc(x.id)+'">History</button> '+(canReview&&x.status==='pending'?'<button class="btn small" data-finance-review="'+esc(x.id)+'">Review</button>':esc(x.reviewed_by_name||'—'))+'</td></tr>')):'<p class="muted">No matching payment submissions.</p>';
+ host.querySelectorAll('[data-finance-review]').forEach(button=>button.addEventListener('click',()=>reviewFinancePayment(button.dataset.financeReview)));
+ host.querySelectorAll('[data-finance-history]').forEach(button=>button.addEventListener('click',()=>viewFinanceHistory(button.dataset.financeHistory)));
 }
 function exportFinanceRows(){
  if(!apiUser?.permissions?.includes('finance.payments.read'))return toast('Not authorised to export Finance records');
