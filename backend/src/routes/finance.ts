@@ -11,7 +11,7 @@ const paymentSchema = z.object({
   amount: z.number().finite().positive().max(999999999999),
   paymentMethod: z.enum(['bank', 'mobile_money', 'cash', 'other']),
   paymentReference: z.string().trim().max(120).optional().nullable(),
-  paymentDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value),
+  paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value),
   evidenceUrl: z.string().url().max(2000).refine((value) => value.startsWith('https://')).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable()
 });
