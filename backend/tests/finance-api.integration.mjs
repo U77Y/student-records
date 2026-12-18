@@ -60,8 +60,34 @@ async function seed() {
     return userId;
   }
 
+  const foreignInstitution = (await pool.query(
+    "INSERT INTO institutions (code, name) VALUES ('TEST-OTHER-COLLEGE', 'Other College Tenant Test') RETURNING id"
+  )).rows[0].id;
+  const foreignFinance = (await pool.query(
+    "INSERT INTO departments (institution_id, code, name) VALUES ($1, 'FINANCE', 'Finance & Accounting') RETURNING id",
+    [foreignInstitution]
+  )).rows[0].id;
+  const foreignStaffRole = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'staff', 'Staff') RETURNING id",
+    [foreignInstitution]
+  )).rows[0].id;
+  const foreignUserId = (await pool.query(
+    "INSERT INTO users (institution_id, username, full_name, password_hash, status, is_active) VALUES ($1,'other.college.finance','Other College Finance Staff',$2,'active',TRUE) RETURNING id",
+    [foreignInstitution, hash]
+  )).rows[0].id;
+  await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1,$2)', [foreignUserId, foreignStaffRole]);
+  await pool.query('INSERT INTO user_departments (user_id, department_id) VALUES ($1,$2)', [foreignUserId, foreignFinance]);
+  const foreignPaymentId = (await pool.query(
+    `INSERT INTO finance_payments
+      (institution_id, department_id, student_reference, student_name, amount, currency, payment_method, payment_reference, payment_date, submitted_by)
+     VALUES ($1,$2,'OTHER-COLLEGE-STUDENT','Other College Student',45000,'TZS','bank','OTHER-COLLEGE-REF','2026-12-18',$3)
+     RETURNING id`,
+    [foreignInstitution, foreignFinance, foreignUserId]
+  )).rows[0].id;
+
   return {
     institution,
+    foreignPaymentId,
     staffId: await makeUser('finance.staff.test', 'Finance Staff Test', staffRole, finance),
     hodId: await makeUser('finance.hod.test', 'Finance HOD Test', hodRole, finance),
     otherStaffId: await makeUser('ict.staff.test', 'ICT Staff Test', staffRole, ict)
@@ -171,6 +197,17 @@ try {
   const pendingList = await request('/api/finance/payments?status=pending', { cookie: hodCookie });
   assert.equal(pendingList.response.status, 200);
   assert.ok(pendingList.data.payments.some((item) => item.id === paymentId), 'Finance HOD should see pending payment');
+  assert.ok(!pendingList.data.payments.some((item) => item.id === fixtures.foreignPaymentId), 'Finance HOD must not see another institution payment');
+
+  const foreignHistory = await request(`/api/finance/payments/${fixtures.foreignPaymentId}/events`, { cookie: hodCookie });
+  assert.equal(foreignHistory.response.status, 404, 'Finance HOD must not read another institution payment history');
+
+  const foreignReview = await request(`/api/finance/payments/${fixtures.foreignPaymentId}/review`, {
+    method: 'POST',
+    cookie: hodCookie,
+    body: { decision: 'verified', reviewNote: 'Cross-tenant review attempt must fail' }
+  });
+  assert.equal(foreignReview.response.status, 404, 'Finance HOD must not review another institution payment');
 
   const verified = await request(`/api/finance/payments/${paymentId}/review`, {
     method: 'POST',
@@ -242,7 +279,7 @@ try {
   );
 
   console.log('Finance API integration tests: PASS');
-  console.log('Covered: authentication, payment submission, duplicate reference, role/department access, HOD verification, self-review prevention, rejection reason, event history and audit log.');
+  console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, HOD verification, self-review prevention, rejection reason, event history and audit log.');
 } finally {
   if (server && server.exitCode === null) {
     server.kill('SIGTERM');
