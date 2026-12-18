@@ -72,7 +72,12 @@ async function main() {
 
     const permissions = [
       ['departments.read', 'View institution departments'],
-      ['departments.create', 'Create institution departments']
+      ['departments.create', 'Create institution departments'],
+      ['admins.create', 'Create institution administrator accounts'],
+      ['staff.create', 'Create staff and HOD accounts'],
+      ['staff.request', 'Request staff accounts for an assigned department'],
+      ['staff_requests.read', 'View staff account requests'],
+      ['staff_requests.review', 'Approve or reject staff account requests']
     ];
     for (const [code, description] of permissions) {
       await client.query(
@@ -86,6 +91,26 @@ async function main() {
        ON CONFLICT DO NOTHING`,
       [roleId, permissions.map(([code]) => code)]
     );
+    const roleDefinitions = [
+      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.create', 'staff_requests.read', 'staff_requests.review'] },
+      { code: 'hod', name: 'Head of Department', description: 'Department-scoped head of department', permissions: ['departments.read', 'staff.request'] },
+      { code: 'staff', name: 'Staff', description: 'Institution staff account', permissions: ['departments.read'] }
+    ];
+    for (const role of roleDefinitions) {
+      await client.query(
+        `INSERT INTO roles (institution_id, code, name, description, is_system)
+         VALUES ($1, $2, $3, $4, TRUE)
+         ON CONFLICT (institution_id, code) DO NOTHING`,
+        [institutionId, role.code, role.name, role.description]
+      );
+      await client.query(
+        `INSERT INTO role_permissions (role_id, permission_id)
+         SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+         WHERE r.institution_id = $1 AND r.code = $2 AND p.code = ANY($3::text[])
+         ON CONFLICT DO NOTHING`,
+        [institutionId, role.code, role.permissions]
+      );
+    }
     await client.query(
       'INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1, $2, $1)',
       [user.id, roleId]
