@@ -81,8 +81,9 @@ financeRouter.post('/payments', requireAuth, requirePermission('finance.payments
     return res.status(400).json({ error: 'PAYMENT_REFERENCE_REQUIRED' });
   }
   const actor = req.session.user!;
-  const client = await pool.connect();
+  let client: import('pg').PoolClient | undefined;
   try {
+    client = await pool.connect();
     const departmentIds = await financeDepartmentIds(actor.id, actor.institutionId);
     if (!departmentIds.length) return res.status(403).json({ error: 'FINANCE_DEPARTMENT_ASSIGNMENT_REQUIRED' });
     await client.query('BEGIN');
@@ -111,9 +112,9 @@ financeRouter.post('/payments', requireAuth, requirePermission('finance.payments
     await client.query('COMMIT');
     res.status(201).json({ payment });
   } catch (error) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK').catch(() => undefined);
     next(error);
-  } finally { client.release(); }
+  } finally { client?.release(); }
 });
 
 
@@ -145,8 +146,9 @@ financeRouter.post('/payments/:paymentId/review', requireAuth, requirePermission
   if (!parsed.success || (parsed.data.decision === 'rejected' && !parsed.data.reviewNote?.trim())) return res.status(400).json({ error: 'INVALID_REVIEW_INPUT' });
   const actor = req.session.user!;
   if (!actor.roleCodes.includes('hod')) return res.status(403).json({ error: 'FINANCE_HOD_REQUIRED' });
-  const client = await pool.connect();
+  let client: import('pg').PoolClient | undefined;
   try {
+    client = await pool.connect();
     const departmentIds = await financeDepartmentIds(actor.id, actor.institutionId);
     if (!departmentIds.length) return res.status(403).json({ error: 'FINANCE_DEPARTMENT_ASSIGNMENT_REQUIRED' });
     await client.query('BEGIN');
@@ -187,7 +189,7 @@ financeRouter.post('/payments/:paymentId/review', requireAuth, requirePermission
     await client.query('COMMIT');
     res.json({ status: parsed.data.decision, paymentId: payment.id });
   } catch (error) {
-    await client.query('ROLLBACK');
+    if (client) await client.query('ROLLBACK').catch(() => undefined);
     next(error);
-  } finally { client.release(); }
+  } finally { client?.release(); }
 });
