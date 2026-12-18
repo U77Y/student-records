@@ -88,7 +88,7 @@ financeRouter.post('/payments', requireAuth, requirePermission('finance.payments
     await client.query('BEGIN');
     const created = await client.query(
       `INSERT INTO finance_payments
-       (institution_id, department_id, student_reference, student_name, amount, payment_method,
+       (institution_id, department_id, student_reference, student_name, amount, currency, payment_method,
         payment_reference, payment_date, evidence_url, notes, submitted_by)
        VALUES ($1,$2,$3,$4,$5,'TZS',$6,$7,$8,$9,$10)
        RETURNING id, student_reference, student_name, amount::text AS amount, currency,
@@ -114,6 +114,30 @@ financeRouter.post('/payments', requireAuth, requirePermission('finance.payments
     await client.query('ROLLBACK');
     next(error);
   } finally { client.release(); }
+});
+
+
+financeRouter.get('/payments/:paymentId/events', requireAuth, requirePermission('finance.payments.read'), async (req, res, next) => {
+  try {
+    const actor = req.session.user!;
+    const departmentIds = await requireFinanceDepartment(req, res);
+    if (!departmentIds) return;
+    const payment = await pool.query(
+      `SELECT id FROM finance_payments
+       WHERE id = $1 AND institution_id = $2 AND department_id = ANY($3::uuid[])`,
+      [req.params.paymentId, actor.institutionId, departmentIds]
+    );
+    if (!payment.rowCount) return res.status(404).json({ error: 'PAYMENT_NOT_FOUND' });
+    const events = await pool.query(
+      `SELECT e.id, e.event_type, e.details, e.created_at, u.full_name AS actor_name
+       FROM finance_payment_events e
+       LEFT JOIN users u ON u.id = e.actor_user_id
+       WHERE e.institution_id = $1 AND e.payment_id = $2
+       ORDER BY e.created_at ASC`,
+      [actor.institutionId, req.params.paymentId]
+    );
+    res.json({ events: events.rows });
+  } catch (error) { next(error); }
 });
 
 financeRouter.post('/payments/:paymentId/review', requireAuth, requirePermission('finance.payments.review'), async (req, res, next) => {
