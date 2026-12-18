@@ -194,7 +194,8 @@ try {
   await hodPage.locator('#enterBtn').click();
   await hodPage.locator('#rolePill').filter({ hasText: 'HOD' }).waitFor();
   await hodPage.locator('[data-page="finance"]').click();
-  await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 52' }).waitFor();
+  await hodPage.locator('#financeSearch').fill('BROWSER-REF-001');
+  await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
   await hodPage.locator('tr').filter({ hasText: 'BROWSER-REF-001' }).locator('[data-finance-review]').click();
   await hodPage.locator('select[name="decision"]').selectOption('verified');
   await hodPage.locator('textarea[name="reviewNote"]').fill('Browser test receipt matched');
