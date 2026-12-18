@@ -43,7 +43,9 @@ async function seed() {
   );
   assert.equal(grants.rows.length, 3, 'Finance permissions must exist after migrations');
   for (const grant of grants.rows) {
-    await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
+    if (grant.code !== 'finance.payments.review') {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
+    }
     await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
   }
 
