@@ -63,14 +63,42 @@ financeRouter.get('/payments', requireAuth, requirePermission('finance.payments.
     if (status && !['pending', 'verified', 'rejected'].includes(status)) {
       return res.status(400).json({ error: 'INVALID_PAYMENT_STATUS_FILTER' });
     }
-    const result = await pool.query(
-      paymentSelect + `
+    const search = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+    const parsedLimit = req.query.limit === undefined ? 50 : Number(req.query.limit);
+    const parsedOffset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100 ||
+        !Number.isInteger(parsedOffset) || parsedOffset < 0 || parsedOffset > 10000000) {
+      return res.status(400).json({ error: 'INVALID_PAGINATION' });
+    }
+    const params = [actor.institutionId, departmentIds, status ?? null, search ? `%${search}%` : null];
+    const where = `
        WHERE p.institution_id = $1 AND p.department_id = ANY($2::uuid[])
          AND ($3::text IS NULL OR p.status = $3)
-       ORDER BY p.created_at DESC LIMIT 250`,
-      [actor.institutionId, departmentIds, status ?? null]
-    );
-    res.json({ payments: result.rows });
+         AND ($4::text IS NULL OR p.student_reference ILIKE $4 OR p.student_name ILIKE $4
+              OR COALESCE(p.payment_reference, '') ILIKE $4 OR p.id::text ILIKE $4
+              OR submitter.full_name ILIKE $4)`;
+    const [result, count, stats] = await Promise.all([
+      pool.query(paymentSelect + where + ` ORDER BY p.created_at DESC, p.id DESC LIMIT $5 OFFSET $6`,
+        [...params, parsedLimit, parsedOffset]),
+      pool.query(`SELECT COUNT(*)::int AS total
+        FROM finance_payments p JOIN users submitter ON submitter.id = p.submitted_by` + where, params),
+      pool.query(`SELECT COUNT(*)::int AS total,
+          COUNT(*) FILTER (WHERE p.status = 'pending')::int AS pending,
+          COUNT(*) FILTER (WHERE p.status = 'verified')::int AS verified,
+          COUNT(*) FILTER (WHERE p.status = 'rejected')::int AS rejected
+        FROM finance_payments p
+        WHERE p.institution_id = $1 AND p.department_id = ANY($2::uuid[])`,
+        [actor.institutionId, departmentIds])
+    ]);
+    const total = count.rows[0].total;
+    res.json({
+      payments: result.rows,
+      total,
+      limit: parsedLimit,
+      offset: parsedOffset,
+      hasMore: parsedOffset + result.rows.length < total,
+      stats: stats.rows[0]
+    });
   } catch (error) { next(error); }
 });
 
