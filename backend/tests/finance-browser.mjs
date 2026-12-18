@@ -123,6 +123,23 @@ try {
   await staffPage.locator('input[name="paymentDate"]').fill('2026-12-18');
   await staffPage.locator('.modal button[type="submit"], .modal form button').click();
   await staffPage.getByText('BROWSER-REF-001').waitFor();
+  assert.equal(await staffPage.locator('[data-finance-review]').count(), 0, 'Finance staff must not see HOD review controls');
+  const staffPaymentId = await staffPage.evaluate(async () => {
+    const response = await fetch('/api/finance/payments');
+    const payload = await response.json();
+    return payload.payments.find(payment => payment.payment_reference === 'BROWSER-REF-001')?.id;
+  });
+  assert.ok(staffPaymentId, 'Submitted payment should be available to the Finance staff account');
+  const staffReviewAttempt = await staffPage.evaluate(async paymentId => {
+    const response = await fetch('/api/finance/payments/' + encodeURIComponent(paymentId) + '/review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'verified', reviewNote: 'Must be denied for staff' })
+    });
+    return { status: response.status, body: await response.json() };
+  }, staffPaymentId);
+  assert.equal(staffReviewAttempt.status, 403, 'Finance staff must not verify payments');
+  assert.equal(staffReviewAttempt.body.error, 'FINANCE_HOD_REQUIRED');
 
   await staffPage.locator('#financeSearch').fill('browser-ref-001');
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
@@ -160,10 +177,43 @@ try {
   await hodPage.locator('#financeStatus').selectOption('verified');
   await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
   await hodPage.getByText('verified', { exact: true }).waitFor();
+
+  await hodPage.locator('#financeStatus').selectOption('');
+  await hodPage.locator('[data-action="finance-add-payment"]').click();
+  await hodPage.locator('input[name="studentReference"]').fill('BROWSER-HOD-SELF-001');
+  await hodPage.locator('input[name="studentName"]').fill('Browser HOD Self Review');
+  await hodPage.locator('input[name="amount"]').fill('99000');
+  await hodPage.locator('select[name="paymentMethod"]').selectOption('bank');
+  await hodPage.locator('input[name="paymentReference"]').fill('BROWSER-HOD-SELF-REF');
+  await hodPage.locator('input[name="paymentDate"]').fill('2026-12-18');
+  await hodPage.locator('.modal button[type="submit"], .modal form button').click();
+  await hodPage.getByText('BROWSER-HOD-SELF-REF').waitFor();
+  const hodSelfPaymentId = await hodPage.evaluate(async () => {
+    const response = await fetch('/api/finance/payments');
+    const payload = await response.json();
+    return payload.payments.find(payment => payment.payment_reference === 'BROWSER-HOD-SELF-REF')?.id;
+  });
+  assert.ok(hodSelfPaymentId, 'HOD own payment should be recorded');
+  const selfReviewAttempt = await hodPage.evaluate(async paymentId => {
+    const response = await fetch('/api/finance/payments/' + encodeURIComponent(paymentId) + '/review', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'verified', reviewNote: 'Self-review must be blocked' })
+    });
+    return { status: response.status, body: await response.json() };
+  }, hodSelfPaymentId);
+  assert.equal(selfReviewAttempt.status, 403, 'HOD must not review their own payment submission');
+  assert.equal(selfReviewAttempt.body.error, 'SELF_REVIEW_NOT_ALLOWED');
+  const selfPayment = await hodPage.evaluate(async paymentId => {
+    const response = await fetch('/api/finance/payments');
+    const payload = await response.json();
+    return payload.payments.find(payment => payment.id === paymentId);
+  }, hodSelfPaymentId);
+  assert.equal(selfPayment.status, 'pending', 'Blocked self-review must leave payment pending');
   await hodContext.close();
 
   console.log('Finance browser tests: PASS');
-  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, pending status filter, filtered CSV download/content, HOD verification and verified status filter.');
+  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, pending status filter, filtered CSV download/content, HOD verification, verified status filter, staff review denial and HOD self-review denial.');
 } finally {
   if (browser) await browser.close();
   if (webServer) await new Promise(resolve => webServer.close(resolve));
