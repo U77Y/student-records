@@ -32,4 +32,4 @@ No default owner, admin, password or public account-registration endpoint is pro
 
 ## Not yet implemented
 
-This is a backend foundation, not a complete production CMIS. User provisioning/approval APIs, HOD delegation rules, full audit event service, password reset/MFA, campus scoping, frontend login integration and automated tests remain to be implemented. The existing static frontend still uses its prototype flow until a later integration step.
+This is a backend foundation, not a complete production CMIS. User provisioning/approval APIs, HOD delegation rules, full audit event service, password reset/MFA, campus scoping, server-backed account provisioning and automated tests remain to be implemented. The static frontend now calls the backend login, session restore and logout endpoints; its student/finance/academic records remain browser-local prototype data and are not backed by PostgreSQL. The existing static frontend still uses its prototype flow until a later integration step.
