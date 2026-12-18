@@ -162,6 +162,10 @@ financeRouter.post('/payments/:paymentId/review', requireAuth, requirePermission
       return res.status(404).json({ error: 'PENDING_PAYMENT_NOT_FOUND' });
     }
     const payment = found.rows[0];
+    if (payment.submitted_by === actor.id) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'SELF_REVIEW_NOT_ALLOWED' });
+    }
     await client.query(
       `UPDATE finance_payments
        SET status = $1, reviewed_by = $2, reviewed_at = NOW(), review_note = $3
