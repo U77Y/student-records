@@ -32,6 +32,9 @@ CREATE INDEX IF NOT EXISTS idx_finance_payments_institution_status
   ON finance_payments(institution_id, status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_finance_payments_student
   ON finance_payments(institution_id, student_reference);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_finance_payments_unique_reference
+  ON finance_payments(institution_id, payment_method, payment_reference)
+  WHERE payment_reference IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS finance_payment_events (
   id BIGSERIAL PRIMARY KEY,
