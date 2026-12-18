@@ -89,7 +89,7 @@ async function main() {
       `INSERT INTO role_permissions (role_id, permission_id)
        SELECT $1, id FROM permissions WHERE code = ANY($2::text[])
        ON CONFLICT DO NOTHING`,
-      [roleId, permissions.map(([code]) => code)]
+      [roleId, ['departments.read', 'departments.create', 'admins.create']]
     );
     const roleDefinitions = [
       { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.create', 'staff_requests.read', 'staff_requests.review'] },
