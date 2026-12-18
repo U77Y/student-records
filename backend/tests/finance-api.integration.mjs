@@ -233,10 +233,10 @@ try {
     "SELECT action FROM audit_logs WHERE institution_id = $1 AND entity_type = 'finance_payment' ORDER BY created_at",
     [fixtures.institution]
   );
-  assert.equal(audit.rows.length, 4, 'Submission, verification and rejection actions should be audited (plus second submission)');
+  assert.equal(audit.rows.length, 5, 'Every submission, verification and rejection action should be audited');
   assert.deepEqual(
     audit.rows.map((row) => row.action),
-    ['finance.payment.submitted', 'finance.payment.verified', 'finance.payment.submitted', 'finance.payment.rejected']
+    ['finance.payment.submitted', 'finance.payment.verified', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.rejected']
   );
 
   console.log('Finance API integration tests: PASS');
