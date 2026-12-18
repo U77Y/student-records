@@ -64,21 +64,29 @@ financeRouter.get('/payments', requireAuth, requirePermission('finance.payments.
       return res.status(400).json({ error: 'INVALID_PAYMENT_STATUS_FILTER' });
     }
     const search = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+    const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : undefined;
+    const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
+    const validDate = (value: string | undefined) => value === undefined || (/^\\d{4}-\\d{2}-\\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
+    if (!validDate(dateFrom) || !validDate(dateTo) || (dateFrom && dateTo && dateFrom > dateTo)) {
+      return res.status(400).json({ error: 'INVALID_PAYMENT_DATE_RANGE' });
+    }
     const parsedLimit = req.query.limit === undefined ? 50 : Number(req.query.limit);
     const parsedOffset = req.query.offset === undefined ? 0 : Number(req.query.offset);
     if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100 ||
         !Number.isInteger(parsedOffset) || parsedOffset < 0 || parsedOffset > 10000000) {
       return res.status(400).json({ error: 'INVALID_PAGINATION' });
     }
-    const params = [actor.institutionId, departmentIds, status ?? null, search ? `%${search}%` : null];
+    const params = [actor.institutionId, departmentIds, status ?? null, search ? `%${search}%` : null, dateFrom ?? null, dateTo ?? null];
     const where = `
        WHERE p.institution_id = $1 AND p.department_id = ANY($2::uuid[])
          AND ($3::text IS NULL OR p.status = $3)
          AND ($4::text IS NULL OR p.student_reference ILIKE $4 OR p.student_name ILIKE $4
               OR COALESCE(p.payment_reference, '') ILIKE $4 OR p.id::text ILIKE $4
-              OR submitter.full_name ILIKE $4)`;
+              OR submitter.full_name ILIKE $4)
+         AND ($5::date IS NULL OR p.payment_date >= $5::date)
+         AND ($6::date IS NULL OR p.payment_date <= $6::date)`;
     const [result, count, stats] = await Promise.all([
-      pool.query(paymentSelect + where + ` ORDER BY p.created_at DESC, p.id DESC LIMIT $5 OFFSET $6`,
+      pool.query(paymentSelect + where + ` ORDER BY p.created_at DESC, p.id DESC LIMIT $7 OFFSET $8`,
         [...params, parsedLimit, parsedOffset]),
       pool.query(`SELECT COUNT(*)::int AS total
         FROM finance_payments p JOIN users submitter ON submitter.id = p.submitted_by` + where, params),
