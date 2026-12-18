@@ -240,6 +240,42 @@ try {
   });
   assert.equal(selfReview.response.status, 403, 'HOD must not review own submission');
 
+  const secondPending = await request('/api/finance/payments', {
+    method: 'POST',
+    cookie: staffCookie,
+    body: {
+      studentReference: 'NEM-TEST-PAGE-002',
+      studentName: 'Pagination Test Student',
+      amount: 75000,
+      paymentMethod: 'cash',
+      paymentDate: '2026-12-18'
+    }
+  });
+  assert.equal(secondPending.response.status, 201);
+
+  const firstPage = await request('/api/finance/payments?status=pending&limit=1&offset=0', { cookie: hodCookie });
+  assert.equal(firstPage.response.status, 200);
+  assert.equal(firstPage.data.payments.length, 1, 'Pagination should return only the requested page size');
+  assert.equal(firstPage.data.total, 2, 'Pagination total should count all matching tenant records');
+  assert.equal(firstPage.data.hasMore, true, 'First page should indicate more matching records');
+
+  const secondPage = await request('/api/finance/payments?status=pending&limit=1&offset=1', { cookie: hodCookie });
+  assert.equal(secondPage.response.status, 200);
+  assert.equal(secondPage.data.payments.length, 1, 'Second page should return the remaining pending record');
+  assert.equal(secondPage.data.hasMore, false, 'Last page should indicate there are no more matching records');
+
+  const searched = await request('/api/finance/payments?q=NEM-TEST-HOD-001', { cookie: hodCookie });
+  assert.equal(searched.response.status, 200);
+  assert.equal(searched.data.total, 1, 'Server-side search should find a matching student reference');
+  assert.equal(searched.data.payments[0].student_reference, 'NEM-TEST-HOD-001');
+
+  const foreignSearch = await request('/api/finance/payments?q=OTHER-COLLEGE-REF', { cookie: hodCookie });
+  assert.equal(foreignSearch.response.status, 200);
+  assert.equal(foreignSearch.data.total, 0, 'Search must remain institution-scoped');
+
+  const invalidPagination = await request('/api/finance/payments?limit=101', { cookie: hodCookie });
+  assert.equal(invalidPagination.response.status, 400, 'API must reject page sizes above the maximum');
+
   const rejectedSubmission = await request('/api/finance/payments', {
     method: 'POST',
     cookie: staffCookie,
