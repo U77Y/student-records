@@ -1,6 +1,5 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import { pool } from '../db';
 import { requireAuth, requirePermission } from '../middleware/auth';
@@ -220,7 +219,7 @@ usersRouter.post('/staff-requests/:requestId/review', requireAuth, requirePermis
        WHERE id = $3`,
       [parsed.data.decision === 'approve' ? 'approved' : 'rejected', actor.id, request.id]
     );
-    await audit(client, actor.institutionId, actor.id, `staff_request.${parsed.data.decision}d`, request.id, {
+    await audit(client, actor.institutionId, actor.id, parsed.data.decision === 'approve' ? 'staff_request.approved' : 'staff_request.rejected', request.id, {
       requestedUsername: request.username
     });
     await client.query('COMMIT');
