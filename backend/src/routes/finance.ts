@@ -8,7 +8,7 @@ export const financeRouter = Router();
 // NUMERIC(14,2) values stay as decimal strings throughout aggregation.
 function addMoney(left: string, right: string): string {
   const toCents = (value: string): bigint => {
-    const match = /^(\d+)(?:\\.(\d{1,2}))?$/.exec(value);
+    const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
     if (!match) throw new Error('Invalid TZS decimal amount');
     return BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0'));
   };
