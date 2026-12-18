@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'backend/**'
+      - 'index.html'
+      - 'scripts/**'
       - '.github/workflows/backend-ci.yml'
   push:
     branches:
@@ -26,6 +28,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Check frontend JavaScript syntax
+        run: node ../scripts/check-frontend.mjs
       - name: Install dependencies
         run: npm install
       - name: Typecheck
