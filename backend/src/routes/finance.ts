@@ -11,7 +11,7 @@ const paymentSchema = z.object({
   amount: z.number().finite().positive().max(999999999999),
   paymentMethod: z.enum(['bank', 'mobile_money', 'cash', 'other']),
   paymentReference: z.string().trim().max(120).optional().nullable(),
-  paymentDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  paymentDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value),
   evidenceUrl: z.string().url().max(2000).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable()
 });
@@ -90,7 +90,7 @@ financeRouter.post('/payments', requireAuth, requirePermission('finance.payments
       `INSERT INTO finance_payments
        (institution_id, department_id, student_reference, student_name, amount, payment_method,
         payment_reference, payment_date, evidence_url, notes, submitted_by)
-       VALUES ($1,$2,$3,$4,$5,'TZS',$6,$7,$8,$9,$10,$11)
+       VALUES ($1,$2,$3,$4,$5,'TZS',$6,$7,$8,$9,$10)
        RETURNING id, student_reference, student_name, amount::text AS amount, currency,
                  payment_method, payment_reference, payment_date, evidence_url, notes, status, created_at`,
       [actor.institutionId, departmentIds[0], parsed.data.studentReference, parsed.data.studentName,
