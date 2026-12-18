@@ -352,6 +352,19 @@ try {
   assert.equal(Number(multiMonthSummary.data.monthly[0].verifiedAmount), 0);
   assert.equal(Number(multiMonthSummary.data.monthly[1].verifiedAmount), 250000, 'December verified revenue must remain separate');
 
+  await pool.query(
+    `INSERT INTO finance_payments
+      (institution_id, department_id, student_reference, student_name, amount, currency, payment_method, payment_date, submitted_by)
+     VALUES ($1,$2,'DECIMAL-TEST-001','Decimal Test One',0.10,'TZS','other','2026-12-18',$3),
+            ($1,$2,'DECIMAL-TEST-002','Decimal Test Two',0.20,'TZS','other','2026-12-18',$3)`,
+    [fixtures.institution, fixtures.finance, fixtures.staffId]
+  );
+  const decimalSummary = await request('/api/finance/summary?method=other&dateFrom=2026-12-18&dateTo=2026-12-18', { cookie: hodCookie });
+  assert.equal(decimalSummary.response.status, 200);
+  assert.equal(decimalSummary.data.totals.totalSubmittedAmount, '0.30', 'Decimal aggregation must avoid floating-point rounding errors');
+  assert.equal(decimalSummary.data.totals.pendingAmount, '0.30');
+  assert.equal(decimalSummary.data.byMethod[0].totalSubmittedAmount, '0.30', 'Payment-method totals must preserve exact decimal values');
+
   console.log('Finance API integration tests: PASS');
   console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
 } finally {
