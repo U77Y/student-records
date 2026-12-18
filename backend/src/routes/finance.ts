@@ -1,0 +1,165 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { pool } from '../db';
+import { requireAuth, requirePermission } from '../middleware/auth';
+
+export const financeRouter = Router();
+
+const paymentSchema = z.object({
+  studentReference: z.string().trim().min(1).max(100),
+  studentName: z.string().trim().min(2).max(180),
+  amount: z.number().finite().positive().max(999999999999),
+  paymentMethod: z.enum(['bank', 'mobile_money', 'cash', 'other']),
+  paymentReference: z.string().trim().max(120).optional().nullable(),
+  paymentDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/),
+  evidenceUrl: z.string().url().max(2000).optional().nullable(),
+  notes: z.string().trim().max(500).optional().nullable()
+});
+
+const reviewSchema = z.object({
+  decision: z.enum(['verified', 'rejected']),
+  reviewNote: z.string().trim().max(500).optional().nullable()
+});
+
+async function financeDepartmentIds(userId: string, institutionId: string): Promise<string[]> {
+  const result = await pool.query(
+    `SELECT d.id
+     FROM user_departments ud
+     JOIN departments d ON d.id = ud.department_id
+     WHERE ud.user_id = $1 AND d.institution_id = $2 AND d.is_active = TRUE
+       AND (lower(d.code) = 'finance' OR lower(d.name) = 'finance & accounting')`,
+    [userId, institutionId]
+  );
+  return result.rows.map((row: { id: string }) => row.id);
+}
+
+async function requireFinanceDepartment(req: any, res: any): Promise<string[] | null> {
+  const actor = req.session.user!;
+  const ids = await financeDepartmentIds(actor.id, actor.institutionId);
+  if (!ids.length) {
+    res.status(403).json({ error: 'FINANCE_DEPARTMENT_ASSIGNMENT_REQUIRED' });
+    return null;
+  }
+  return ids;
+}
+
+const paymentSelect = `
+  SELECT p.id, p.student_reference, p.student_name, p.amount::text AS amount,
+         p.currency, p.payment_method, p.payment_reference, p.payment_date,
+         p.evidence_url, p.notes, p.status, p.review_note, p.created_at,
+         p.reviewed_at, submitter.full_name AS submitted_by_name,
+         reviewer.full_name AS reviewed_by_name
+  FROM finance_payments p
+  JOIN users submitter ON submitter.id = p.submitted_by
+  LEFT JOIN users reviewer ON reviewer.id = p.reviewed_by
+`;
+
+financeRouter.get('/payments', requireAuth, requirePermission('finance.payments.read'), async (req, res, next) => {
+  try {
+    const actor = req.session.user!;
+    const departmentIds = await requireFinanceDepartment(req, res);
+    if (!departmentIds) return;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    if (status && !['pending', 'verified', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: 'INVALID_PAYMENT_STATUS_FILTER' });
+    }
+    const result = await pool.query(
+      paymentSelect + `
+       WHERE p.institution_id = $1 AND p.department_id = ANY($2::uuid[])
+         AND ($3::text IS NULL OR p.status = $3)
+       ORDER BY p.created_at DESC LIMIT 250`,
+      [actor.institutionId, departmentIds, status ?? null]
+    );
+    res.json({ payments: result.rows });
+  } catch (error) { next(error); }
+});
+
+financeRouter.post('/payments', requireAuth, requirePermission('finance.payments.create'), async (req, res, next) => {
+  const parsed = paymentSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_PAYMENT_INPUT' });
+  if (['bank', 'mobile_money'].includes(parsed.data.paymentMethod) && !parsed.data.paymentReference?.trim()) {
+    return res.status(400).json({ error: 'PAYMENT_REFERENCE_REQUIRED' });
+  }
+  const actor = req.session.user!;
+  const client = await pool.connect();
+  try {
+    const departmentIds = await financeDepartmentIds(actor.id, actor.institutionId);
+    if (!departmentIds.length) return res.status(403).json({ error: 'FINANCE_DEPARTMENT_ASSIGNMENT_REQUIRED' });
+    await client.query('BEGIN');
+    const created = await client.query(
+      `INSERT INTO finance_payments
+       (institution_id, department_id, student_reference, student_name, amount, payment_method,
+        payment_reference, payment_date, evidence_url, notes, submitted_by)
+       VALUES ($1,$2,$3,$4,$5,'TZS',$6,$7,$8,$9,$10,$11)
+       RETURNING id, student_reference, student_name, amount::text AS amount, currency,
+                 payment_method, payment_reference, payment_date, evidence_url, notes, status, created_at`,
+      [actor.institutionId, departmentIds[0], parsed.data.studentReference, parsed.data.studentName,
+       parsed.data.amount, parsed.data.paymentMethod, parsed.data.paymentReference?.trim() || null,
+       parsed.data.paymentDate, parsed.data.evidenceUrl || null, parsed.data.notes || null, actor.id]
+    );
+    const payment = created.rows[0];
+    await client.query(
+      `INSERT INTO finance_payment_events (institution_id, payment_id, actor_user_id, event_type, details)
+       VALUES ($1,$2,$3,'submitted',$4::jsonb)`,
+      [actor.institutionId, payment.id, actor.id, JSON.stringify({ status: 'pending' })]
+    );
+    await client.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1,$2,'finance.payment.submitted','finance_payment',$3,$4::jsonb)`,
+      [actor.institutionId, actor.id, payment.id, JSON.stringify({ studentReference: payment.student_reference, amount: payment.amount, currency: 'TZS' })]
+    );
+    await client.query('COMMIT');
+    res.status(201).json({ payment });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally { client.release(); }
+});
+
+financeRouter.post('/payments/:paymentId/review', requireAuth, requirePermission('finance.payments.review'), async (req, res, next) => {
+  const parsed = reviewSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_REVIEW_INPUT' });
+  const actor = req.session.user!;
+  if (!actor.roleCodes.includes('hod')) return res.status(403).json({ error: 'FINANCE_HOD_REQUIRED' });
+  const client = await pool.connect();
+  try {
+    const departmentIds = await financeDepartmentIds(actor.id, actor.institutionId);
+    if (!departmentIds.length) return res.status(403).json({ error: 'FINANCE_DEPARTMENT_ASSIGNMENT_REQUIRED' });
+    await client.query('BEGIN');
+    const found = await client.query(
+      `SELECT id, status, student_reference, amount::text AS amount
+       FROM finance_payments
+       WHERE id = $1 AND institution_id = $2 AND department_id = ANY($3::uuid[])
+       FOR UPDATE`,
+      [req.params.paymentId, actor.institutionId, departmentIds]
+    );
+    if (!found.rowCount || found.rows[0].status !== 'pending') {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'PENDING_PAYMENT_NOT_FOUND' });
+    }
+    const payment = found.rows[0];
+    await client.query(
+      `UPDATE finance_payments
+       SET status = $1, reviewed_by = $2, reviewed_at = NOW(), review_note = $3
+       WHERE id = $4`,
+      [parsed.data.decision, actor.id, parsed.data.reviewNote || null, payment.id]
+    );
+    await client.query(
+      `INSERT INTO finance_payment_events (institution_id, payment_id, actor_user_id, event_type, details)
+       VALUES ($1,$2,$3,$4,$5::jsonb)`,
+      [actor.institutionId, payment.id, actor.id, parsed.data.decision,
+       JSON.stringify({ previousStatus: 'pending', status: parsed.data.decision, note: parsed.data.reviewNote || null })]
+    );
+    await client.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1,$2,$3,'finance_payment',$4,$5::jsonb)`,
+      [actor.institutionId, actor.id, 'finance.payment.' + parsed.data.decision, payment.id,
+       JSON.stringify({ studentReference: payment.student_reference, amount: payment.amount, note: parsed.data.reviewNote || null })]
+    );
+    await client.query('COMMIT');
+    res.json({ status: parsed.data.decision, paymentId: payment.id });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally { client.release(); }
+});
