@@ -120,7 +120,7 @@ try {
   await staffPage.locator('input[name="amount"]').fill('125000');
   await staffPage.locator('select[name="paymentMethod"]').selectOption('bank');
   await staffPage.locator('input[name="paymentReference"]').fill('BROWSER-REF-001');
-  await staffPage.locator('input[name="paymentDate"]').fill('2026-12-18');
+  await staffPage.locator('input[name="paymentDate"]').fill('2026-12-17');
   await staffPage.locator('.modal button[type="submit"], .modal form button').click();
   await staffPage.getByText('BROWSER-REF-001').waitFor();
   assert.equal(await staffPage.locator('[data-finance-review]').count(), 0, 'Finance staff must not see HOD review controls');
@@ -178,6 +178,14 @@ try {
   assert.equal(csv.trimEnd().split('\r\n').length, 53, 'CSV export must include all 52 matching records, not only the first 50');
   await staffPage.locator('#financeLoadMore').click();
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 52 of 52' }).waitFor();
+  await staffPage.locator('#financeDateFrom').fill('2026-12-17');
+  await staffPage.locator('#financeDateTo').fill('2026-12-17');
+  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
+  assert.equal(await staffPage.locator('#financePayments tbody tr').count(), 1, 'Date range should return only the payment on the selected date');
+  assert.ok((await staffPage.locator('#financePayments').innerText()).includes('BROWSER-REF-001'));
+  await staffPage.locator('#financeDateFrom').fill('');
+  await staffPage.locator('#financeDateTo').fill('');
+  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 52' }).waitFor();
   await staffContext.close();
 
   const hodContext = await browser.newContext();
@@ -240,7 +248,7 @@ try {
   await hodContext.close();
 
   console.log('Finance browser tests: PASS');
-  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial.');
+  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, payment-date range filter, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial.');
 } finally {
   if (browser) await browser.close();
   if (webServer) await new Promise(resolve => webServer.close(resolve));
