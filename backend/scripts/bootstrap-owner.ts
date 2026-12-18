@@ -74,6 +74,7 @@ async function main() {
       ['departments.read', 'View institution departments'],
       ['departments.create', 'Create institution departments'],
       ['admins.create', 'Create institution administrator accounts'],
+      ['admins.read', 'View institution administrator accounts and registration history'],
       ['staff.create', 'Create staff and HOD accounts'],
       ['staff.request', 'Request staff accounts for an assigned department'],
       ['staff_requests.read', 'View staff account requests'],
@@ -89,7 +90,7 @@ async function main() {
       `INSERT INTO role_permissions (role_id, permission_id)
        SELECT $1, id FROM permissions WHERE code = ANY($2::text[])
        ON CONFLICT DO NOTHING`,
-      [roleId, ['departments.read', 'departments.create', 'admins.create']]
+      [roleId, ['departments.read', 'departments.create', 'admins.create', 'admins.read']]
     );
     const roleDefinitions = [
       { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.create', 'staff_requests.read', 'staff_requests.review'] },
