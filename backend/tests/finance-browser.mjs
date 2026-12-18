@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import bcrypt from 'bcryptjs';
+import pg from 'pg';
+import { chromium } from 'playwright';
+
+if (process.env.NODE_ENV !== 'test') throw new Error('Refusing browser tests unless NODE_ENV=test.');
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
+
+const { Pool } = pg;
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const apiPort = Number(process.env.TEST_API_PORT || 4173);
+const webPort = Number(process.env.TEST_WEB_PORT || 5500);
+const apiOrigin = `http://127.0.0.1:${apiPort}`;
+const webOrigin = `http://127.0.0.1:${webPort}`;
+const password = 'Browser-Test-Only-2026!';
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+let apiProcess;
+let webServer;
+let browser;
+
+async function seedUsers() {
+  const institutionId = (await pool.query(
+    "INSERT INTO institutions (code, name) VALUES ('TEST-NEMAHAI-BROWSER', 'NEMAHAI Browser Test') RETURNING id"
+  )).rows[0].id;
+  const departmentId = (await pool.query(
+    "INSERT INTO departments (institution_id, code, name) VALUES ($1, 'FINANCE', 'Finance & Accounting') RETURNING id",
+    [institutionId]
+  )).rows[0].id;
+  const staffRoleId = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'staff', 'Staff') RETURNING id",
+    [institutionId]
+  )).rows[0].id;
+  const hodRoleId = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'hod', 'Head of Department') RETURNING id",
+    [institutionId]
+  )).rows[0].id;
+  const grants = await pool.query(
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review')"
+  );
+  assert.equal(grants.rows.length, 3, 'Finance permissions must exist after migrations');
+  for (const grant of grants.rows) {
+    await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRoleId, grant.id]);
+    await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
+  }
+  const passwordHash = await bcrypt.hash(password, 4);
+  async function makeUser(username, roleId) {
+    const userId = (await pool.query(
+      "INSERT INTO users (institution_id, username, full_name, password_hash, status, is_active) VALUES ($1,$2,$3,$4,'active',TRUE) RETURNING id",
+      [institutionId, username, username === 'finance.browser.hod' ? 'Browser Finance HOD' : 'Browser Finance Staff', passwordHash]
+    )).rows[0].id;
+    await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1,$2)', [userId, roleId]);
+    await pool.query('INSERT INTO user_departments (user_id, department_id) VALUES ($1,$2)', [userId, departmentId]);
+  }
+  await makeUser('finance.browser.staff', staffRoleId);
+  await makeUser('finance.browser.hod', hodRoleId);
+}
+
+async function waitFor(url) {
+  for (let i = 0; i < 60; i++) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+    } catch {}
+    await delay(250);
+  }
+  throw new Error(`Service did not become healthy: ${url}`);
+}
+
+try {
+  await seedUsers();
+  apiProcess = spawn(process.execPath, ['dist/src/server.js'], {
+    cwd: path.join(repoRoot, 'backend'),
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      PORT: String(apiPort),
+      APP_ORIGIN: webOrigin,
+      SESSION_SECRET: 'browser-test-session-secret-at-least-32-characters'
+    },
+    stdio: 'inherit'
+  });
+
+  const html = await readFile(path.join(repoRoot, 'index.html'));
+  webServer = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(html);
+  });
+  await new Promise((resolve, reject) => {
+    webServer.once('error', reject);
+    webServer.listen(webPort, '127.0.0.1', resolve);
+  });
+  await waitFor(`${apiOrigin}/api/health`);
+
+  browser = await chromium.launch({ headless: true });
+  const staffContext = await browser.newContext({ acceptDownloads: true });
+  const staffPage = await staffContext.newPage();
+  await staffPage.route('**/api/**', async route => {
+    const request = route.request();
+    const target = apiOrigin + new URL(request.url()).pathname + new URL(request.url()).search;
+    const response = await route.fetch({ url: target });
+    await route.fulfill({ response });
+  });
+  await staffPage.goto(webOrigin);
+  await staffPage.locator('#loginUsername').fill('finance.browser.staff');
+  await staffPage.locator('#loginPassword').fill(password);
+  await staffPage.locator('#enterBtn').click();
+  await assert.doesNotReject(() => staffPage.locator('#rolePill').filter({ hasText: 'STAFF' }).waitFor());
+  await staffPage.locator('[data-page="finance"]').click();
+  await staffPage.locator('#financeResultCount').waitFor();
+
+  await staffPage.locator('[data-action="finance-add-payment"]').click();
+  await staffPage.locator('input[name="studentReference"]').fill('BROWSER-STUDENT-001');
+  await staffPage.locator('input[name="studentName"]').fill('Browser Test Student');
+  await staffPage.locator('input[name="amount"]').fill('125000');
+  await staffPage.locator('select[name="paymentMethod"]').selectOption('bank');
+  await staffPage.locator('input[name="paymentReference"]').fill('BROWSER-REF-001');
+  await staffPage.locator('input[name="paymentDate"]').fill('2026-12-18');
+  await staffPage.locator('.modal button[type="submit"], .modal form button').click();
+  await staffPage.getByText('BROWSER-REF-001').waitFor();
+
+  await staffPage.locator('#financeSearch').fill('browser-ref-001');
+  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
+  await staffPage.locator('#financeSearch').fill('');
+  await staffPage.locator('#financeStatus').selectOption('pending');
+  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
+  const downloadPromise = staffPage.waitForEvent('download');
+  await staffPage.locator('#financeExport').click();
+  const download = await downloadPromise;
+  const csvPath = await download.path();
+  const csv = await readFile(csvPath, 'utf8');
+  assert.ok(csv.includes('BROWSER-REF-001'), 'CSV export should contain the filtered transaction');
+  assert.ok(csv.includes('BROWSER-STUDENT-001'), 'CSV export should contain the student reference');
+  await staffContext.close();
+
+  const hodContext = await browser.newContext();
+  const hodPage = await hodContext.newPage();
+  await hodPage.route('**/api/**', async route => {
+    const request = route.request();
+    const parsed = new URL(request.url());
+    const response = await route.fetch({ url: apiOrigin + parsed.pathname + parsed.search });
+    await route.fulfill({ response });
+  });
+  await hodPage.goto(webOrigin);
+  await hodPage.locator('#loginUsername').fill('finance.browser.hod');
+  await hodPage.locator('#loginPassword').fill(password);
+  await hodPage.locator('#enterBtn').click();
+  await hodPage.locator('#rolePill').filter({ hasText: 'HOD' }).waitFor();
+  await hodPage.locator('[data-page="finance"]').click();
+  await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
+  await hodPage.locator('[data-finance-review]').click();
+  await hodPage.locator('select[name="decision"]').selectOption('verified');
+  await hodPage.locator('textarea[name="reviewNote"]').fill('Browser test receipt matched');
+  await hodPage.locator('.modal form button').click();
+  await hodPage.locator('#financeStatus').selectOption('verified');
+  await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
+  await hodPage.getByText('verified', { exact: true }).waitFor();
+  await hodContext.close();
+
+  console.log('Finance browser tests: PASS');
+  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, pending status filter, filtered CSV download/content, HOD verification and verified status filter.');
+} finally {
+  if (browser) await browser.close();
+  if (webServer) await new Promise(resolve => webServer.close(resolve));
+  if (apiProcess && apiProcess.exitCode === null) {
+    apiProcess.kill('SIGTERM');
+    await Promise.race([new Promise(resolve => apiProcess.once('exit', resolve)), delay(3000)]);
+    if (apiProcess.exitCode === null) apiProcess.kill('SIGKILL');
+  }
+  await pool.end();
+}
