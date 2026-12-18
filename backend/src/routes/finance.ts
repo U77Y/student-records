@@ -63,7 +63,7 @@ financeRouter.get('/summary', requireAuth, requirePermission('finance.payments.r
     const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
     const paymentMethod = typeof req.query.method === 'string' ? req.query.method : undefined;
     const validDate = (value: string | undefined) => value === undefined ||
-      (/^\\d{4}-\\d{2}-\\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) &&
+      (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) &&
        new Date(value).toISOString().slice(0, 10) === value);
     if (!validDate(dateFrom) || !validDate(dateTo) || (dateFrom && dateTo && dateFrom > dateTo)) {
       return res.status(400).json({ error: 'INVALID_PAYMENT_DATE_RANGE' });
