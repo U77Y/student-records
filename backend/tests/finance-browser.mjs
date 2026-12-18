@@ -194,6 +194,16 @@ try {
   await staffPage.waitForFunction(() => document.querySelector('#financeReportPendingAmount')?.textContent.includes('125,000'));
   await staffPage.waitForFunction(() => document.querySelector('#financeReportVerifiedRevenue')?.textContent.includes('0'));
   assert.ok((await staffPage.locator('#financeReportMethods').innerText()).toLowerCase().includes('bank'), 'Revenue report should show the selected payment method');
+  const monthlyReport=staffPage.locator('#financeReportMonthly');
+  await monthlyReport.getByText('2026-12',{exact:true}).waitFor();
+  assert.ok((await monthlyReport.innerText()).includes('125,000'), 'Monthly report should keep pending value separate from verified revenue');
+  const reportDownloadPromise=staffPage.waitForEvent('download');
+  await staffPage.locator('#financeReportExport').click();
+  const reportDownload=await reportDownloadPromise;
+  const reportCsv=await readFile(await reportDownload.path(),'utf8');
+  assert.ok(reportCsv.includes('Verified revenue (TZS)'), 'Monthly CSV should label verified revenue explicitly');
+  assert.ok(reportCsv.includes('Pending amount (TZS)'), 'Monthly CSV should label pending value separately');
+  assert.ok(reportCsv.includes('2026-12'), 'Monthly CSV should contain the selected month');
   await staffPage.locator('#financeDateFrom').fill('');
   await staffPage.locator('#financeDateTo').fill('');
   await staffPage.locator('#financeMethod').selectOption('');
