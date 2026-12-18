@@ -24,10 +24,6 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 - `POST /api/finance/payments` — submit a payment record.
 - `GET /api/finance/payments/:paymentId/events` — view payment submission and review history.
 - `POST /api/finance/payments/:paymentId/review` — Finance HOD verifies or rejects a pending payment.
-- `GET /api/finance/payments` — list Finance payment submissions.
-- `POST /api/finance/payments` — submit a payment record.
-- `GET /api/finance/payments/:paymentId/events` — view payment history.
-- `POST /api/finance/payments/:paymentId/review` — Finance HOD verifies or rejects a pending payment.
 
 ## Setup
 
@@ -82,7 +78,7 @@ The institution owner can view administrator accounts, create administrator acco
 
 ## Not yet implemented
 
-This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, full audit event service, password reset/MFA, campus scoping and automated tests remain to be implemented. Account provisioning endpoints and management screens are implemented but have not yet been runtime-tested. The static frontend now calls the backend login, session restore and logout endpoints; its student/finance/academic records remain browser-local prototype data and are not backed by PostgreSQL. The static frontend still uses browser-local prototype storage for student and academic data. The new Finance payment register uses PostgreSQL; the older local Finance prototype has been replaced for authenticated Finance workspace users.
+This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, password reset/MFA, campus scoping and automated tests remain outstanding. Account provisioning and the Finance payment register have passed CI syntax/typecheck/build checks but still require browser and live PostgreSQL integration testing. The student and academic records remain browser-local prototype data; they are not backed by PostgreSQL. Authenticated Finance workspace users now use the PostgreSQL-backed payment register rather than the older local Finance prototype.
 
 
 ## Finance & Accounting — payment register (phase 1)
