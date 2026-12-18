@@ -13,6 +13,8 @@ on:
       - 'feature/**'
     paths:
       - 'backend/**'
+      - 'index.html'
+      - 'scripts/**'
       - '.github/workflows/backend-ci.yml'
 
 jobs:
