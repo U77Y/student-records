@@ -1,0 +1,44 @@
+# FIFEHUB College Student Records — Test MVP
+
+A responsive, browser-based prototype for testing the College Student Records workflow.
+
+## Run locally
+1. Open `index.html` in a modern browser (Chrome recommended).
+2. Choose a demo role and enter the system.
+3. For the Student role, use the sample ID: `FH-2026-0001`.
+4. Demo data is stored in the browser's localStorage.
+
+## Demo roles
+- **Owner:** overview and read-only institutional records, finance, academic records, certificate tracking, reports and audit log.
+- **Admin:** student registration, finance entries, fee setup, results, certificate requests, campuses and courses.
+- **Secretary:** student lookup, finance view and certificate tracking.
+- **Student:** own dashboard, finance, published academic records and certificate requests.
+- **Developer:** technical settings, institution name, logo text and global language.
+
+## Current prototype features
+- Student registration with generated internal Student ID.
+- Separate optional NACTVET registration number.
+- Multi-campus and course lists.
+- Fee setup, payment recording, balances and transaction references.
+- Academic results with draft/published status.
+- Certificate request tracking. NACTVET remains the official certificate-issuing authority.
+- CSV student import and student/payment CSV export.
+- JSON local backup and basic audit trail.
+- English / Kiswahili interface toggle.
+
+## Important limitations — NOT production-ready
+This is a **frontend test prototype**, not a secure live college information system.
+
+- No server/database: records exist only in the browser/device that entered them.
+- Demo role selection is not real authentication; no passwords, OTP, secure sessions or permissions enforcement on a server.
+- No live CRDB, bank, mobile-money, NACTVET or email integration.
+- Payment status is manually selected in the demo; it is not verified against a provider.
+- No production-grade encrypted backup, audit immutability, access control, privacy controls or disaster recovery.
+- No official certificate generation or issuance.
+- Do not enter real student personal data, NIDA numbers, financial details or confidential records.
+
+## Recommended next phase
+After the workflow is reviewed with the college, define the production backend, database, authentication, role permissions, data protection, integrations, backup/restore and deployment. Use synthetic test records until that work is completed.
+
+## Deploy a preview with GitHub Pages
+In the repository, open **Settings → Pages**, select **Deploy from a branch**, choose **main** and **/(root)**, then save. If GitHub Pages is unavailable for this private repository/account, use a local browser preview or an approved static hosting account. Do not upload real student data to a public preview.
