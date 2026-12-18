@@ -304,6 +304,24 @@ try {
   assert.equal(rejected.response.status, 200);
   assert.equal(rejected.data.status, 'rejected');
 
+  const revenueSummary = await request('/api/finance/summary', { cookie: hodCookie });
+  assert.equal(revenueSummary.response.status, 200);
+  assert.equal(revenueSummary.data.currency, 'TZS');
+  assert.equal(revenueSummary.data.totals.recordCount, 4, 'Summary should count only this institution\'s four payments');
+  assert.equal(Number(revenueSummary.data.totals.verifiedAmount), 250000, 'Only verified payments count as revenue');
+  assert.equal(Number(revenueSummary.data.totals.pendingAmount), 125000, 'Pending value must remain separate from revenue');
+  assert.equal(Number(revenueSummary.data.totals.rejectedAmount), 75000, 'Rejected value must remain separate from revenue');
+  assert.equal(revenueSummary.data.totals.verifiedCount, 1);
+  const bankSummary = await request('/api/finance/summary?method=bank&dateFrom=2026-12-18&dateTo=2026-12-18', { cookie: hodCookie });
+  assert.equal(bankSummary.response.status, 200);
+  assert.equal(bankSummary.data.totals.recordCount, 1, 'Method and date filters should apply to the summary');
+  assert.equal(Number(bankSummary.data.totals.verifiedAmount), 250000);
+  assert.equal(bankSummary.data.byMethod[0].paymentMethod, 'bank');
+  const invalidSummary = await request('/api/finance/summary?dateFrom=2026-12-19&dateTo=2026-12-18', { cookie: hodCookie });
+  assert.equal(invalidSummary.response.status, 400, 'Summary must reject reversed date ranges');
+  const invalidMethodSummary = await request('/api/finance/summary?method=bitcoin', { cookie: hodCookie });
+  assert.equal(invalidMethodSummary.response.status, 400, 'Summary must reject unknown payment methods');
+
   const audit = await pool.query(
     "SELECT action FROM audit_logs WHERE institution_id = $1 AND entity_type = 'finance_payment' ORDER BY created_at",
     [fixtures.institution]
@@ -315,7 +333,7 @@ try {
   );
 
   console.log('Finance API integration tests: PASS');
-  console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, HOD verification, self-review prevention, rejection reason, event history and audit log.');
+  console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
 } finally {
   if (server && server.exitCode === null) {
     server.kill('SIGTERM');
