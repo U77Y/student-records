@@ -18,6 +18,23 @@ departmentsRouter.get('/', requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+// Return only departments assigned to the authenticated user (used by HOD workspace).
+departmentsRouter.get('/mine', requireAuth, async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT d.id, d.code, d.name, d.description, d.is_active
+       FROM user_departments ud
+       JOIN departments d ON d.id = ud.department_id
+       WHERE ud.user_id = $1
+         AND d.institution_id = $2
+         AND d.is_active = TRUE
+       ORDER BY d.name`,
+      [req.session.user!.id, req.session.user!.institutionId]
+    );
+    res.json({ departments: result.rows });
+  } catch (error) { next(error); }
+});
+
 const createSchema = z.object({
   code: z.string().trim().min(2).max(30).regex(/^[A-Za-z0-9_-]+$/),
   name: z.string().trim().min(2).max(120),
