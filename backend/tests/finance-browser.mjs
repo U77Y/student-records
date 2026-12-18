@@ -170,7 +170,7 @@ try {
   const csv = await readFile(csvPath, 'utf8');
   assert.ok(csv.includes('BROWSER-REF-001'), 'CSV export should contain the filtered transaction');
   assert.ok(csv.includes('BROWSER-STUDENT-001'), 'CSV export should contain the student reference');
-  assert.equal(csv.trimEnd().split('\\r\\n').length, 53, 'CSV export must include all 52 matching records, not only the first 50');
+  assert.equal(csv.trimEnd().split('\r\n').length, 53, 'CSV export must include all 52 matching records, not only the first 50');
   await staffPage.locator('#financeLoadMore').click();
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 52 of 52' }).waitFor();
   await staffContext.close();
