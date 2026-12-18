@@ -71,6 +71,44 @@ async function createAccount(client: any, args: {
   return user;
 }
 
+// Owner-only directory of administrator accounts. Never expose password hashes.
+usersRouter.get('/admins', requireAuth, requirePermission('admins.read'), async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT u.id, u.username, u.full_name, u.status, u.created_at,
+              creator.full_name AS created_by_name
+       FROM users u
+       JOIN user_roles ur ON ur.user_id = u.id
+       JOIN roles r ON r.id = ur.role_id AND r.institution_id = u.institution_id
+       LEFT JOIN users creator ON creator.id = u.created_by
+       WHERE u.institution_id = $1 AND r.code = 'admin'
+       ORDER BY u.created_at DESC`,
+      [req.session.user!.institutionId]
+    );
+    res.json({ admins: result.rows });
+  } catch (error) { next(error); }
+});
+
+usersRouter.get('/admins/history', requireAuth, requirePermission('admins.read'), async (req, res, next) => {
+  try {
+    const result = await pool.query(
+      `SELECT a.id, a.action, a.entity_id, a.details, a.created_at,
+              actor.full_name AS actor_name, target.username AS target_username,
+              target.full_name AS target_name
+       FROM audit_logs a
+       LEFT JOIN users actor ON actor.id = a.actor_user_id
+       LEFT JOIN users target ON target.id::text = a.entity_id
+       WHERE a.institution_id = $1
+         AND a.action = 'account.created'
+         AND a.details->>'roleCode' = 'admin'
+       ORDER BY a.created_at DESC
+       LIMIT 100`,
+      [req.session.user!.institutionId]
+    );
+    res.json({ history: result.rows });
+  } catch (error) { next(error); }
+});
+
 // Only the institution owner can create another administrator.
 usersRouter.post('/admins', requireAuth, requirePermission('admins.create'), async (req, res, next) => {
   const parsed = adminSchema.safeParse(req.body);
