@@ -20,6 +20,10 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 - `POST /api/users/staff-requests` — HOD requests an account for an assigned department.
 - `GET /api/users/staff-requests` — administrator lists account requests.
 - `POST /api/users/staff-requests/:requestId/review` — administrator approves or rejects a request.
+- `GET /api/finance/payments` — list Finance payment submissions.
+- `POST /api/finance/payments` — submit a payment record.
+- `GET /api/finance/payments/:paymentId/events` — view payment history.
+- `POST /api/finance/payments/:paymentId/review` — Finance HOD verifies or rejects a pending payment.
 
 ## Setup
 
