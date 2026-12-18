@@ -12,7 +12,7 @@ const paymentSchema = z.object({
   paymentMethod: z.enum(['bank', 'mobile_money', 'cash', 'other']),
   paymentReference: z.string().trim().max(120).optional().nullable(),
   paymentDate: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value),
-  evidenceUrl: z.string().url().max(2000).optional().nullable(),
+  evidenceUrl: z.string().url().max(2000).refine((value) => value.startsWith('https://')).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable()
 });
 
@@ -142,7 +142,7 @@ financeRouter.get('/payments/:paymentId/events', requireAuth, requirePermission(
 
 financeRouter.post('/payments/:paymentId/review', requireAuth, requirePermission('finance.payments.review'), async (req, res, next) => {
   const parsed = reviewSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: 'INVALID_REVIEW_INPUT' });
+  if (!parsed.success || (parsed.data.decision === 'rejected' && !parsed.data.reviewNote?.trim())) return res.status(400).json({ error: 'INVALID_REVIEW_INPUT' });
   const actor = req.session.user!;
   if (!actor.roleCodes.includes('hod')) return res.status(403).json({ error: 'FINANCE_HOD_REQUIRED' });
   const client = await pool.connect();
@@ -151,7 +151,7 @@ financeRouter.post('/payments/:paymentId/review', requireAuth, requirePermission
     if (!departmentIds.length) return res.status(403).json({ error: 'FINANCE_DEPARTMENT_ASSIGNMENT_REQUIRED' });
     await client.query('BEGIN');
     const found = await client.query(
-      `SELECT id, status, student_reference, amount::text AS amount
+      `SELECT id, status, submitted_by, student_reference, amount::text AS amount
        FROM finance_payments
        WHERE id = $1 AND institution_id = $2 AND department_id = ANY($3::uuid[])
        FOR UPDATE`,
