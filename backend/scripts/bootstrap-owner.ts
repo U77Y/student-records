@@ -76,6 +76,7 @@ async function main() {
       ['admins.create', 'Create institution administrator accounts'],
       ['admins.read', 'View institution administrator accounts and registration history'],
       ['staff.create', 'Create staff and HOD accounts'],
+      ['staff.read', 'View institution HOD and staff accounts'],
       ['staff.request', 'Request staff accounts for an assigned department'],
       ['staff_requests.read', 'View staff account requests'],
       ['staff_requests.review', 'Approve or reject staff account requests']
@@ -93,7 +94,7 @@ async function main() {
       [roleId, ['departments.read', 'departments.create', 'admins.create', 'admins.read']]
     );
     const roleDefinitions = [
-      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.create', 'staff_requests.read', 'staff_requests.review'] },
+      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.read', 'staff.create', 'staff_requests.read', 'staff_requests.review'] },
       { code: 'hod', name: 'Head of Department', description: 'Department-scoped head of department', permissions: ['departments.read', 'staff.request'] },
       { code: 'staff', name: 'Staff', description: 'Institution staff account', permissions: ['departments.read'] }
     ];
