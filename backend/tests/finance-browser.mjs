@@ -178,6 +178,13 @@ try {
   assert.equal(csv.trimEnd().split('\r\n').length, 53, 'CSV export must include all 52 matching records, not only the first 50');
   await staffPage.locator('#financeLoadMore').click();
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 52 of 52' }).waitFor();
+  await staffPage.locator('#financeMethod').selectOption('bank');
+  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
+  assert.equal(await staffPage.locator('#financePayments tbody tr').count(), 1, 'Bank method filter should return only the bank payment');
+  await staffPage.locator('#financeMethod').selectOption('cash');
+  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 51' }).waitFor();
+  await staffPage.locator('#financeMethod').selectOption('');
+  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 52' }).waitFor();
   await staffPage.locator('#financeDateFrom').fill('2026-12-17');
   await staffPage.locator('#financeDateTo').fill('2026-12-17');
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
@@ -248,7 +255,7 @@ try {
   await hodContext.close();
 
   console.log('Finance browser tests: PASS');
-  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, payment-date range filter, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial.');
+  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, payment-date range filter, payment-method filter, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial.');
 } finally {
   if (browser) await browser.close();
   if (webServer) await new Promise(resolve => webServer.close(resolve));
