@@ -1,0 +1,75 @@
+import express from 'express';
+import session from 'express-session';
+import connectPgSimple from 'connect-pg-simple';
+import helmet from 'helmet';
+import cors from 'cors';
+import { env, isProduction } from './config';
+import { pool } from './db';
+import { authRouter } from './routes/auth';
+import { departmentsRouter } from './routes/departments';
+
+const app = express();
+const PgSession = connectPgSimple(session);
+
+if (isProduction) app.set('trust proxy', 1);
+
+app.use(helmet());
+app.use(cors({
+  origin: env.APP_ORIGIN,
+  credentials: true,
+  methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type']
+}));
+app.use(express.json({ limit: '1mb' }));
+
+// SameSite=Lax plus strict Origin checking for state-changing browser requests.
+// Deploy the UI and API on the same trusted site where possible.
+app.use((req, res, next) => {
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    const origin = req.get('origin');
+    if (origin && origin !== env.APP_ORIGIN) {
+      return res.status(403).json({ error: 'ORIGIN_NOT_ALLOWED' });
+    }
+  }
+  next();
+});
+
+app.use(session({
+  name: env.SESSION_COOKIE_NAME,
+  store: new PgSession({
+    pool,
+    tableName: 'user_sessions',
+    createTableIfMissing: true
+  }),
+  secret: env.SESSION_SECRET,
+  resave: false,
+  saveUninitialized: false,
+  rolling: true,
+  cookie: {
+    httpOnly: true,
+    secure: isProduction,
+    sameSite: 'lax',
+    maxAge: 8 * 60 * 60 * 1000
+  }
+}));
+
+app.get('/api/health', async (_req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({ status: 'ok', database: 'connected' });
+  } catch {
+    res.status(503).json({ status: 'error', database: 'unavailable' });
+  }
+});
+app.use('/api/auth', authRouter);
+app.use('/api/departments', departmentsRouter);
+
+app.use((_req, res) => res.status(404).json({ error: 'NOT_FOUND' }));
+app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error('Unhandled API error', error);
+  res.status(500).json({ error: 'INTERNAL_SERVER_ERROR' });
+});
+
+app.listen(env.PORT, () => {
+  console.log(`NEMAHAI API listening on port ${env.PORT}`);
+});
