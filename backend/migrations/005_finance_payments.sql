@@ -67,3 +67,16 @@ FROM roles r
 JOIN permissions p ON p.code = 'finance.payments.review'
 WHERE r.code = 'hod'
 ON CONFLICT DO NOTHING;
+
+-- Preserve the event stream as append-only application history.
+CREATE OR REPLACE FUNCTION prevent_finance_payment_event_mutation()
+RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'finance payment events are append-only';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS finance_payment_events_no_update ON finance_payment_events;
+CREATE TRIGGER finance_payment_events_no_update
+BEFORE UPDATE OR DELETE ON finance_payment_events
+FOR EACH ROW EXECUTE FUNCTION prevent_finance_payment_event_mutation();
