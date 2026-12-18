@@ -141,11 +141,28 @@ try {
   assert.equal(staffReviewAttempt.status, 403, 'Finance staff must not verify payments');
   assert.equal(staffReviewAttempt.body.error, 'FINANCE_HOD_REQUIRED');
 
+  const bulkSeed = await staffPage.evaluate(async () => {
+    const results = await Promise.all(Array.from({ length: 51 }, (_, index) => fetch('/api/finance/payments', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studentReference: 'BROWSER-BULK-' + String(index + 1).padStart(3, '0'),
+        studentName: 'Browser Bulk Student ' + (index + 1),
+        amount: 50000 + index,
+        paymentMethod: 'cash',
+        paymentDate: '2026-12-18'
+      })
+    })));
+    return results.map(response => response.status);
+  });
+  assert.equal(bulkSeed.length, 51);
+  assert.ok(bulkSeed.every(status => status === 201), 'All bulk test payments should be accepted');
+
   await staffPage.locator('#financeSearch').fill('browser-ref-001');
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
   await staffPage.locator('#financeSearch').fill('');
   await staffPage.locator('#financeStatus').selectOption('pending');
-  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
+  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 52' }).waitFor();
   const downloadPromise = staffPage.waitForEvent('download');
   await staffPage.locator('#financeExport').click();
   const download = await downloadPromise;
@@ -153,6 +170,9 @@ try {
   const csv = await readFile(csvPath, 'utf8');
   assert.ok(csv.includes('BROWSER-REF-001'), 'CSV export should contain the filtered transaction');
   assert.ok(csv.includes('BROWSER-STUDENT-001'), 'CSV export should contain the student reference');
+  assert.equal(csv.trimEnd().split('\\r\\n').length, 53, 'CSV export must include all 52 matching records, not only the first 50');
+  await staffPage.locator('#financeLoadMore').click();
+  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 52 of 52' }).waitFor();
   await staffContext.close();
 
   const hodContext = await browser.newContext();
@@ -169,7 +189,7 @@ try {
   await hodPage.locator('#enterBtn').click();
   await hodPage.locator('#rolePill').filter({ hasText: 'HOD' }).waitFor();
   await hodPage.locator('[data-page="finance"]').click();
-  await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
+  await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 52' }).waitFor();
   await hodPage.locator('[data-finance-review]').click();
   await hodPage.locator('select[name="decision"]').selectOption('verified');
   await hodPage.locator('textarea[name="reviewNote"]').fill('Browser test receipt matched');
@@ -213,7 +233,7 @@ try {
   await hodContext.close();
 
   console.log('Finance browser tests: PASS');
-  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, pending status filter, filtered CSV download/content, HOD verification, verified status filter, staff review denial and HOD self-review denial.');
+  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial.');
 } finally {
   if (browser) await browser.close();
   if (webServer) await new Promise(resolve => webServer.close(resolve));
