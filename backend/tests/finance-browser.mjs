@@ -142,18 +142,23 @@ try {
   assert.equal(staffReviewAttempt.body.error, 'FINANCE_HOD_REQUIRED');
 
   const bulkSeed = await staffPage.evaluate(async () => {
-    const results = await Promise.all(Array.from({ length: 51 }, (_, index) => fetch('/api/finance/payments', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        studentReference: 'BROWSER-BULK-' + String(index + 1).padStart(3, '0'),
-        studentName: 'Browser Bulk Student ' + (index + 1),
-        amount: 50000 + index,
-        paymentMethod: 'cash',
-        paymentDate: '2026-12-18'
-      })
-    })));
-    return results.map(response => response.status);
+    const statuses = [];
+    for (let index = 0; index < 51; index++) {
+      const response = await fetch('/api/finance/payments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentReference: 'BROWSER-BULK-' + String(index + 1).padStart(3, '0'),
+          studentName: 'Browser Bulk Student ' + (index + 1),
+          amount: 50000 + index,
+          paymentMethod: 'cash',
+          paymentDate: '2026-12-18'
+        })
+      });
+      statuses.push(response.status);
+      if (response.status !== 201) break;
+    }
+    return statuses;
   });
   assert.equal(bulkSeed.length, 51);
   assert.ok(bulkSeed.every(status => status === 201), 'All bulk test payments should be accepted');
