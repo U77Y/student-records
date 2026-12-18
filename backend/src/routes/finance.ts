@@ -54,6 +54,70 @@ const paymentSelect = `
   LEFT JOIN users reviewer ON reviewer.id = p.reviewed_by
 `;
 
+financeRouter.get('/summary', requireAuth, requirePermission('finance.payments.read'), async (req, res, next) => {
+  try {
+    const actor = req.session.user!;
+    const departmentIds = await requireFinanceDepartment(req, res);
+    if (!departmentIds) return;
+    const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : undefined;
+    const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
+    const paymentMethod = typeof req.query.method === 'string' ? req.query.method : undefined;
+    const validDate = (value: string | undefined) => value === undefined ||
+      (/^\\d{4}-\\d{2}-\\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) &&
+       new Date(value).toISOString().slice(0, 10) === value);
+    if (!validDate(dateFrom) || !validDate(dateTo) || (dateFrom && dateTo && dateFrom > dateTo)) {
+      return res.status(400).json({ error: 'INVALID_PAYMENT_DATE_RANGE' });
+    }
+    if (paymentMethod && !['bank', 'mobile_money', 'cash', 'other'].includes(paymentMethod)) {
+      return res.status(400).json({ error: 'INVALID_PAYMENT_METHOD_FILTER' });
+    }
+    const result = await pool.query(
+      `SELECT p.payment_method, p.status, COUNT(*)::int AS record_count,
+              COALESCE(SUM(p.amount), 0)::text AS amount
+       FROM finance_payments p
+       WHERE p.institution_id = $1 AND p.department_id = ANY($2::uuid[])
+         AND ($3::date IS NULL OR p.payment_date >= $3::date)
+         AND ($4::date IS NULL OR p.payment_date <= $4::date)
+         AND ($5::text IS NULL OR p.payment_method = $5)
+       GROUP BY p.payment_method, p.status
+       ORDER BY p.payment_method, p.status`,
+      [actor.institutionId, departmentIds, dateFrom ?? null, dateTo ?? null, paymentMethod ?? null]
+    );
+    const totals = {
+      recordCount: 0, verifiedCount: 0, pendingCount: 0, rejectedCount: 0,
+      totalSubmittedAmount: '0', verifiedAmount: '0', pendingAmount: '0', rejectedAmount: '0'
+    };
+    const methods = new Map<string, { paymentMethod: string; recordCount: number; verifiedCount: number; pendingCount: number; rejectedCount: number; totalSubmittedAmount: number; verifiedAmount: number; pendingAmount: number; rejectedAmount: number }>();
+    for (const row of result.rows) {
+      const count = Number(row.record_count);
+      const amount = Number(row.amount);
+      totals.recordCount += count;
+      totals.totalSubmittedAmount = String(Number(totals.totalSubmittedAmount) + amount);
+      if (row.status === 'verified') {
+        totals.verifiedCount += count;
+        totals.verifiedAmount = String(Number(totals.verifiedAmount) + amount);
+      } else if (row.status === 'pending') {
+        totals.pendingCount += count;
+        totals.pendingAmount = String(Number(totals.pendingAmount) + amount);
+      } else if (row.status === 'rejected') {
+        totals.rejectedCount += count;
+        totals.rejectedAmount = String(Number(totals.rejectedAmount) + amount);
+      }
+      let method = methods.get(row.payment_method);
+      if (!method) {
+        method = { paymentMethod: row.payment_method, recordCount: 0, verifiedCount: 0, pendingCount: 0, rejectedCount: 0, totalSubmittedAmount: 0, verifiedAmount: 0, pendingAmount: 0, rejectedAmount: 0 };
+        methods.set(row.payment_method, method);
+      }
+      method.recordCount += count;
+      method.totalSubmittedAmount += amount;
+      if (row.status === 'verified') { method.verifiedCount += count; method.verifiedAmount += amount; }
+      else if (row.status === 'pending') { method.pendingCount += count; method.pendingAmount += amount; }
+      else if (row.status === 'rejected') { method.rejectedCount += count; method.rejectedAmount += amount; }
+    }
+    res.json({ currency: 'TZS', filters: { dateFrom: dateFrom ?? null, dateTo: dateTo ?? null, method: paymentMethod ?? null }, totals, byMethod: Array.from(methods.values()) });
+  } catch (error) { next(error); }
+});
+
 financeRouter.get('/payments', requireAuth, requirePermission('finance.payments.read'), async (req, res, next) => {
   try {
     const actor = req.session.user!;
