@@ -11,6 +11,8 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 - `GET /api/departments` — list active departments in the signed-in user's institution.
 - `POST /api/departments` — create a department with `departments.create` permission.
 - `GET /api/users/staff` — administrator lists institution HOD and staff accounts.
+- `GET /api/users/staff-requests/mine` — HOD lists only their own submitted requests.
+- `GET /api/departments/mine` — authenticated user lists only departments assigned to their account.
 - `GET /api/users/admins` — owner lists institution administrator accounts.
 - `GET /api/users/admins/history` — owner views administrator registration history.
 - `POST /api/users/admins` — owner creates an administrator.
@@ -57,6 +59,10 @@ No default owner, admin, password or public account-registration endpoint is pro
 ## System Administrator dashboard
 
 The System Administrator can create departments, create HOD/staff accounts assigned to a department, view the institution HOD/staff directory and review HOD staff-account requests. HOD requests are limited to the requester's assigned department. Apply migration `004_admin_dashboard.sql`; existing administrator sessions must sign out and sign back in to refresh permissions. Department and staff data is served by the PostgreSQL API.
+
+## HOD workspace
+
+HOD accounts sign in through the same login page. The server-provided `hod` role routes them to the HOD workspace. It shows only departments assigned to that HOD and staff-account requests submitted by that HOD. A HOD can submit a staff request only for an assigned department; the request does not create an account. An institution administrator must approve or reject it and supply the initial password when approving. HODs cannot view other HODs' requests or approve their own requests.
 
 ## Owner dashboard
 
