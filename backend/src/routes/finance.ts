@@ -116,42 +116,33 @@ financeRouter.get('/summary', requireAuth, requirePermission('finance.payments.r
     }
     const monthlyResult = await pool.query(
       `SELECT to_char(date_trunc('month', p.payment_date), 'YYYY-MM') AS month,
-              p.status, COUNT(*)::int AS record_count,
-              COALESCE(SUM(p.amount), 0)::text AS amount
+              COUNT(*)::int AS record_count,
+              COUNT(*) FILTER (WHERE p.status = 'verified')::int AS verified_count,
+              COUNT(*) FILTER (WHERE p.status = 'pending')::int AS pending_count,
+              COUNT(*) FILTER (WHERE p.status = 'rejected')::int AS rejected_count,
+              COALESCE(SUM(p.amount), 0)::text AS total_submitted_amount,
+              COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'verified'), 0)::text AS verified_amount,
+              COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'pending'), 0)::text AS pending_amount,
+              COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'rejected'), 0)::text AS rejected_amount
        FROM finance_payments p
        WHERE p.institution_id = $1 AND p.department_id = ANY($2::uuid[])
          AND ($3::date IS NULL OR p.payment_date >= $3::date)
          AND ($4::date IS NULL OR p.payment_date <= $4::date)
          AND ($5::text IS NULL OR p.payment_method = $5)
-       GROUP BY date_trunc('month', p.payment_date), p.status
+       GROUP BY date_trunc('month', p.payment_date)
        ORDER BY date_trunc('month', p.payment_date) ASC`,
       [actor.institutionId, departmentIds, dateFrom ?? null, dateTo ?? null, paymentMethod ?? null]
     );
-    const monthlyMap = new Map<string, {
-      month: string; recordCount: number; verifiedCount: number; pendingCount: number; rejectedCount: number;
-      totalSubmittedAmount: number; verifiedAmount: number; pendingAmount: number; rejectedAmount: number;
-    }>();
-    for (const row of monthlyResult.rows) {
-      let month = monthlyMap.get(row.month);
-      if (!month) {
-        month = { month: row.month, recordCount: 0, verifiedCount: 0, pendingCount: 0, rejectedCount: 0,
-          totalSubmittedAmount: 0, verifiedAmount: 0, pendingAmount: 0, rejectedAmount: 0 };
-        monthlyMap.set(row.month, month);
-      }
-      const count = Number(row.record_count);
-      const amount = Number(row.amount);
-      month.recordCount += count;
-      month.totalSubmittedAmount += amount;
-      if (row.status === 'verified') { month.verifiedCount += count; month.verifiedAmount += amount; }
-      else if (row.status === 'pending') { month.pendingCount += count; month.pendingAmount += amount; }
-      else if (row.status === 'rejected') { month.rejectedCount += count; month.rejectedAmount += amount; }
-    }
-    const monthly = Array.from(monthlyMap.values()).map((month) => ({
-      ...month,
-      totalSubmittedAmount: String(month.totalSubmittedAmount),
-      verifiedAmount: String(month.verifiedAmount),
-      pendingAmount: String(month.pendingAmount),
-      rejectedAmount: String(month.rejectedAmount)
+    const monthly = monthlyResult.rows.map((row) => ({
+      month: row.month,
+      recordCount: row.record_count,
+      verifiedCount: row.verified_count,
+      pendingCount: row.pending_count,
+      rejectedCount: row.rejected_count,
+      totalSubmittedAmount: row.total_submitted_amount,
+      verifiedAmount: row.verified_amount,
+      pendingAmount: row.pending_amount,
+      rejectedAmount: row.rejected_amount
     }));
     res.json({ currency: 'TZS', filters: { dateFrom: dateFrom ?? null, dateTo: dateTo ?? null, method: paymentMethod ?? null }, totals, byMethod: Array.from(methods.values()), monthly });
   } catch (error) { next(error); }
