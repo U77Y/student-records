@@ -85,10 +85,10 @@ function exportFinanceRows(){
  const search=($('#financeSearch')?.value||'').trim().toLowerCase(),status=$('#financeStatus')?.value||'';
  const rows=financeRows.filter(x=>(!status||x.status===status)&&(!search||[x.student_reference,x.student_name,x.payment_reference,x.id,x.submitted_by_name].some(v=>String(v||'').toLowerCase().includes(search))));
  if(!rows.length)return toast('No matching records to export');
- const safe=value=>{let text=String(value??'');if(/^[=+\\-@\\t\\r]/.test(text))text="'"+text;return '"'+text.replace(/"/g,'""')+'"';};
+ const safe=value=>{let text=String(value??'');if(/^[=+\-@\t\r]/.test(text))text="'"+text;return '"'+text.replace(/"/g,'""')+'"';};
  const headers=['Payment ID','Student reference','Student name','Amount','Currency','Method','Transaction reference','Payment date','Status','Submitted by','Reviewed by','Review note','Date received'];
  const lines=[headers,...rows.map(x=>[x.id,x.student_reference,x.student_name,x.amount,x.currency,x.payment_method,x.payment_reference,x.payment_date,x.status,x.submitted_by_name,x.reviewed_by_name,x.review_note,x.created_at])].map(row=>row.map(safe).join(','));
- download('nemahai-finance-payments-'+new Date().toISOString().slice(0,10)+'.csv','\\uFEFF'+lines.join('\\r\\n'),'text/csv;charset=utf-8');
+ download('nemahai-finance-payments-'+new Date().toISOString().slice(0,10)+'.csv','\uFEFF'+lines.join('\r\n'),'text/csv;charset=utf-8');
  toast('Exported '+rows.length+' payment records');
 }
 async function loadFinanceData(){
