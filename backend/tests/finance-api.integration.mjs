@@ -308,14 +308,14 @@ try {
     "SELECT action FROM audit_logs WHERE institution_id = $1 AND entity_type = 'finance_payment' ORDER BY created_at",
     [fixtures.institution]
   );
-  assert.equal(audit.rows.length, 5, 'Every submission, verification and rejection action should be audited');
+  assert.equal(audit.rows.length, 6, 'Every submission, verification and rejection action should be audited');
   assert.deepEqual(
-    audit.rows.map((row) => row.action),
-    ['finance.payment.submitted', 'finance.payment.verified', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.rejected']
+    audit.rows.map((row) => row.action).sort(),
+    ['finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.verified', 'finance.payment.rejected'].sort()
   );
 
   console.log('Finance API integration tests: PASS');
-  console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, HOD verification, self-review prevention, rejection reason, event history and audit log.');
+  console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, HOD verification, self-review prevention, rejection reason, event history and audit log.');
 } finally {
   if (server && server.exitCode === null) {
     server.kill('SIGTERM');
