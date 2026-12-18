@@ -113,6 +113,7 @@ financeRouter.post('/payments', requireAuth, requirePermission('finance.payments
     res.status(201).json({ payment });
   } catch (error) {
     if (client) await client.query('ROLLBACK').catch(() => undefined);
+    if ((error as { code?: string })?.code === '23505') return res.status(409).json({ error: 'DUPLICATE_PAYMENT_REFERENCE' });
     next(error);
   } finally { client?.release(); }
 });
