@@ -1,0 +1,24 @@
+DO $$
+BEGIN
+  IF to_regclass('public.finance_payments') IS NULL THEN
+    RAISE EXCEPTION 'finance_payments table was not created';
+  END IF;
+  IF to_regclass('public.finance_payment_events') IS NULL THEN
+    RAISE EXCEPTION 'finance_payment_events table was not created';
+  END IF;
+  IF to_regclass('public.idx_finance_payments_unique_reference') IS NULL THEN
+    RAISE EXCEPTION 'unique payment reference index was not created';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgname = 'finance_payment_events_no_update'
+      AND NOT tgisinternal
+  ) THEN
+    RAISE EXCEPTION 'append-only payment event trigger was not created';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions
+      WHERE code IN ('finance.payments.read', 'finance.payments.create', 'finance.payments.review')) <> 3 THEN
+    RAISE EXCEPTION 'Finance permissions were not seeded';
+  END IF;
+END;
+$$;

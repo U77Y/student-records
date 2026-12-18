@@ -8,6 +8,7 @@ import { pool } from './db';
 import { authRouter } from './routes/auth';
 import { departmentsRouter } from './routes/departments';
 import { usersRouter } from './routes/users';
+import { financeRouter } from './routes/finance';
 
 const app = express();
 const PgSession = connectPgSimple(session);
@@ -65,6 +66,7 @@ app.get('/api/health', async (_req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api/departments', departmentsRouter);
 app.use('/api/users', usersRouter);
+app.use('/api/finance', financeRouter);
 
 app.use((_req, res) => res.status(404).json({ error: 'NOT_FOUND' }));
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

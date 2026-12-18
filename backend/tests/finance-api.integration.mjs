@@ -1,0 +1,253 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
+import bcrypt from 'bcryptjs';
+import pg from 'pg';
+
+if (process.env.NODE_ENV !== 'test') {
+  throw new Error('Refusing to run Finance integration tests unless NODE_ENV=test.');
+}
+if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
+
+const { Pool } = pg;
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const port = Number(process.env.TEST_API_PORT || 4173);
+const origin = `http://127.0.0.1:${port}`;
+const password = 'Integration-Test-Only-2026!';
+let server;
+
+async function seed() {
+  const institution = (await pool.query(
+    "INSERT INTO institutions (code, name) VALUES ('TEST-NEMAHAI', 'NEMAHAI Integration Test') RETURNING id"
+  )).rows[0].id;
+  const finance = (await pool.query(
+    "INSERT INTO departments (institution_id, code, name) VALUES ($1, 'FINANCE', 'Finance & Accounting') RETURNING id",
+    [institution]
+  )).rows[0].id;
+  const ict = (await pool.query(
+    "INSERT INTO departments (institution_id, code, name) VALUES ($1, 'ICT', 'ICT') RETURNING id",
+    [institution]
+  )).rows[0].id;
+
+  const staffRole = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'staff', 'Staff') RETURNING id",
+    [institution]
+  )).rows[0].id;
+  const hodRole = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'hod', 'Head of Department') RETURNING id",
+    [institution]
+  )).rows[0].id;
+
+  const grants = await pool.query(
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review')"
+  );
+  assert.equal(grants.rows.length, 3, 'Finance permissions must exist after migrations');
+  for (const grant of grants.rows) {
+    if (grant.code !== 'finance.payments.review') {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
+    }
+    await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
+  }
+
+  const hash = await bcrypt.hash(password, 4);
+  async function makeUser(username, fullName, roleId, departmentId) {
+    const userId = (await pool.query(
+      "INSERT INTO users (institution_id, username, full_name, password_hash, status, is_active) VALUES ($1,$2,$3,$4,'active',TRUE) RETURNING id",
+      [institution, username, fullName, hash]
+    )).rows[0].id;
+    await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1,$2)', [userId, roleId]);
+    await pool.query('INSERT INTO user_departments (user_id, department_id) VALUES ($1,$2)', [userId, departmentId]);
+    return userId;
+  }
+
+  return {
+    institution,
+    staffId: await makeUser('finance.staff.test', 'Finance Staff Test', staffRole, finance),
+    hodId: await makeUser('finance.hod.test', 'Finance HOD Test', hodRole, finance),
+    otherStaffId: await makeUser('ict.staff.test', 'ICT Staff Test', staffRole, ict)
+  };
+}
+
+async function request(path, { method = 'GET', cookie, body } = {}) {
+  const response = await fetch(origin + path, {
+    method,
+    headers: {
+      ...(cookie ? { Cookie: cookie } : {}),
+      ...(body ? { 'Content-Type': 'application/json' } : {})
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const text = await response.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  return { response, data };
+}
+
+async function login(username) {
+  const { response, data } = await request('/api/auth/login', {
+    method: 'POST',
+    body: { username, password }
+  });
+  assert.equal(response.status, 200, `Login failed for ${username}: ${JSON.stringify(data)}`);
+  const setCookie = response.headers.get('set-cookie');
+  assert.ok(setCookie, 'Login should set a session cookie');
+  return setCookie.split(';', 1)[0];
+}
+
+async function waitForServer() {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    try {
+      const response = await fetch(origin + '/api/health');
+      if (response.ok) return;
+    } catch {}
+    await delay(250);
+  }
+  throw new Error('API server did not become healthy in time');
+}
+
+try {
+  const fixtures = await seed();
+  server = spawn(process.execPath, ['dist/src/server.js'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      PORT: String(port),
+      APP_ORIGIN: 'http://localhost:5500',
+      SESSION_SECRET: 'integration-test-session-secret-at-least-32-characters'
+    },
+    stdio: 'inherit'
+  });
+  await waitForServer();
+
+  const unauthenticated = await request('/api/finance/payments');
+  assert.equal(unauthenticated.response.status, 401, 'Unauthenticated access must be denied');
+
+  const staffCookie = await login('finance.staff.test');
+  const hodCookie = await login('finance.hod.test');
+  const otherCookie = await login('ict.staff.test');
+
+  const submitted = await request('/api/finance/payments', {
+    method: 'POST',
+    cookie: staffCookie,
+    body: {
+      studentReference: 'NEM-TEST-001',
+      studentName: 'Integration Student One',
+      amount: 250000,
+      paymentMethod: 'bank',
+      paymentReference: 'BANK-TEST-REF-001',
+      paymentDate: '2026-12-18',
+      notes: 'Automated integration test'
+    }
+  });
+  assert.equal(submitted.response.status, 201, `Payment submission failed: ${JSON.stringify(submitted.data)}`);
+  const paymentId = submitted.data.payment.id;
+  assert.equal(submitted.data.payment.status, 'pending');
+
+  const duplicate = await request('/api/finance/payments', {
+    method: 'POST',
+    cookie: staffCookie,
+    body: {
+      studentReference: 'NEM-TEST-002',
+      studentName: 'Integration Student Two',
+      amount: 100000,
+      paymentMethod: 'bank',
+      paymentReference: 'BANK-TEST-REF-001',
+      paymentDate: '2026-12-18'
+    }
+  });
+  assert.equal(duplicate.response.status, 409, 'Duplicate bank reference must be rejected');
+
+  const staffReview = await request(`/api/finance/payments/${paymentId}/review`, {
+    method: 'POST',
+    cookie: staffCookie,
+    body: { decision: 'verified', reviewNote: 'Should be forbidden' }
+  });
+  assert.equal(staffReview.response.status, 403, 'Finance staff must not review payments');
+
+  const otherDepartment = await request('/api/finance/payments', { cookie: otherCookie });
+  assert.equal(otherDepartment.response.status, 403, 'Non-Finance department staff must be blocked');
+
+  const pendingList = await request('/api/finance/payments?status=pending', { cookie: hodCookie });
+  assert.equal(pendingList.response.status, 200);
+  assert.ok(pendingList.data.payments.some((item) => item.id === paymentId), 'Finance HOD should see pending payment');
+
+  const verified = await request(`/api/finance/payments/${paymentId}/review`, {
+    method: 'POST',
+    cookie: hodCookie,
+    body: { decision: 'verified', reviewNote: 'Matched against the test bank receipt' }
+  });
+  assert.equal(verified.response.status, 200, `HOD verification failed: ${JSON.stringify(verified.data)}`);
+  assert.equal(verified.data.status, 'verified');
+
+  const history = await request(`/api/finance/payments/${paymentId}/events`, { cookie: hodCookie });
+  assert.equal(history.response.status, 200);
+  assert.deepEqual(history.data.events.map((event) => event.event_type), ['submitted', 'verified']);
+
+  const ownSubmission = await request('/api/finance/payments', {
+    method: 'POST',
+    cookie: hodCookie,
+    body: {
+      studentReference: 'NEM-TEST-HOD-001',
+      studentName: 'HOD Own Submission',
+      amount: 50000,
+      paymentMethod: 'cash',
+      paymentDate: '2026-12-18'
+    }
+  });
+  assert.equal(ownSubmission.response.status, 201);
+  const selfReview = await request(`/api/finance/payments/${ownSubmission.data.payment.id}/review`, {
+    method: 'POST',
+    cookie: hodCookie,
+    body: { decision: 'verified', reviewNote: 'Self review attempt' }
+  });
+  assert.equal(selfReview.response.status, 403, 'HOD must not review own submission');
+
+  const rejectedSubmission = await request('/api/finance/payments', {
+    method: 'POST',
+    cookie: staffCookie,
+    body: {
+      studentReference: 'NEM-TEST-003',
+      studentName: 'Integration Student Three',
+      amount: 75000,
+      paymentMethod: 'mobile_money',
+      paymentReference: 'MOBILE-TEST-REF-003',
+      paymentDate: '2026-12-18'
+    }
+  });
+  assert.equal(rejectedSubmission.response.status, 201);
+  const rejectedId = rejectedSubmission.data.payment.id;
+  const missingNote = await request(`/api/finance/payments/${rejectedId}/review`, {
+    method: 'POST',
+    cookie: hodCookie,
+    body: { decision: 'rejected' }
+  });
+  assert.equal(missingNote.response.status, 400, 'Rejection must require a reason');
+  const rejected = await request(`/api/finance/payments/${rejectedId}/review`, {
+    method: 'POST',
+    cookie: hodCookie,
+    body: { decision: 'rejected', reviewNote: 'Test receipt could not be matched' }
+  });
+  assert.equal(rejected.response.status, 200);
+  assert.equal(rejected.data.status, 'rejected');
+
+  const audit = await pool.query(
+    "SELECT action FROM audit_logs WHERE institution_id = $1 AND entity_type = 'finance_payment' ORDER BY created_at",
+    [fixtures.institution]
+  );
+  assert.equal(audit.rows.length, 5, 'Every submission, verification and rejection action should be audited');
+  assert.deepEqual(
+    audit.rows.map((row) => row.action),
+    ['finance.payment.submitted', 'finance.payment.verified', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.rejected']
+  );
+
+  console.log('Finance API integration tests: PASS');
+  console.log('Covered: authentication, payment submission, duplicate reference, role/department access, HOD verification, self-review prevention, rejection reason, event history and audit log.');
+} finally {
+  if (server && server.exitCode === null) {
+    server.kill('SIGTERM');
+    await Promise.race([new Promise((resolve) => server.once('exit', resolve)), delay(3000)]);
+    if (server.exitCode === null) server.kill('SIGKILL');
+  }
+  await pool.end();
+}

@@ -38,3 +38,46 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
+
+  postgres-migration-smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: nemahai_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nemahai_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/nemahai_test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Apply all database migrations
+        run: |
+          for migration in migrations/001_initial_schema.sql migrations/002_account_provisioning.sql migrations/003_owner_dashboard.sql migrations/004_admin_dashboard.sql migrations/005_finance_payments.sql; do
+            echo "Applying $migration"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install backend dependencies
+        run: npm install
+      - name: Verify Finance schema objects and permissions
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/finance-schema-smoke.sql
+      - name: Build API for integration tests
+        run: npm run build
+      - name: Run Finance API integration tests
+        run: NODE_ENV=test npm run test:finance-integration
