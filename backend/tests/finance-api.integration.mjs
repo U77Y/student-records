@@ -87,6 +87,7 @@ async function seed() {
 
   return {
     institution,
+    finance,
     foreignPaymentId,
     staffId: await makeUser('finance.staff.test', 'Finance Staff Test', staffRole, finance),
     hodId: await makeUser('finance.hod.test', 'Finance HOD Test', hodRole, finance),
