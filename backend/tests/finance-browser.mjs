@@ -185,13 +185,18 @@ try {
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 51' }).waitFor();
   await staffPage.locator('#financeMethod').selectOption('');
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 52' }).waitFor();
+  await staffPage.locator('#financeMethod').selectOption('bank');
   await staffPage.locator('#financeDateFrom').fill('2026-12-17');
   await staffPage.locator('#financeDateTo').fill('2026-12-17');
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
-  assert.equal(await staffPage.locator('#financePayments tbody tr').count(), 1, 'Date range should return only the payment on the selected date');
+  assert.equal(await staffPage.locator('#financePayments tbody tr').count(), 1, 'Date and method filters should return only the matching payment');
   assert.ok((await staffPage.locator('#financePayments').innerText()).includes('BROWSER-REF-001'));
+  await staffPage.waitForFunction(() => document.querySelector('#financeReportPendingAmount')?.textContent.includes('125,000'));
+  await staffPage.waitForFunction(() => document.querySelector('#financeReportVerifiedRevenue')?.textContent.includes('0'));
+  assert.ok((await staffPage.locator('#financeReportMethods').innerText()).toLowerCase().includes('bank'), 'Revenue report should show the selected payment method');
   await staffPage.locator('#financeDateFrom').fill('');
   await staffPage.locator('#financeDateTo').fill('');
+  await staffPage.locator('#financeMethod').selectOption('');
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 52' }).waitFor();
   await staffContext.close();
 
@@ -218,6 +223,8 @@ try {
   await hodPage.locator('#financeStatus').selectOption('verified');
   await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
   await hodPage.getByText('verified', { exact: true }).waitFor();
+  await hodPage.waitForFunction(() => document.querySelector('#financeReportVerifiedRevenue')?.textContent.includes('125,000'));
+  assert.ok((await hodPage.locator('#financeReportMethods').innerText()).toLowerCase().includes('bank'), 'Verified revenue report should include the verified bank payment');
 
   await hodPage.locator('#financeStatus').selectOption('');
   await hodPage.locator('#financeSearch').fill('');
@@ -255,7 +262,7 @@ try {
   await hodContext.close();
 
   console.log('Finance browser tests: PASS');
-  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, payment-date range filter, payment-method filter, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial.');
+  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, payment-date range filter, payment-method filter, verified-only revenue report, separate pending/rejected values, method breakdown, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial.');
 } finally {
   if (browser) await browser.close();
   if (webServer) await new Promise(resolve => webServer.close(resolve));
