@@ -130,7 +130,7 @@ const requestSchema = z.object({
   username: z.string().trim().toLowerCase().min(3).max(100).regex(/^[a-z0-9._-]+$/),
   fullName: z.string().trim().min(2).max(180),
   departmentId: z.string().uuid(),
-  roleCode: z.enum(['staff', 'hod']).default('staff'),
+  roleCode: z.literal('staff').default('staff'),
   reason: z.string().trim().max(500).optional()
 });
 usersRouter.post('/staff-requests', requireAuth, requirePermission('staff.request'), async (req, res, next) => {
