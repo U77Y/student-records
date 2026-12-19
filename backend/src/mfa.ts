@@ -28,7 +28,15 @@ export function decryptMfaSecret(value: string): string {
 }
 
 export function generateTotpSecret(): string {
-  return randomBytes(20).toString('base32');
+  const bytes = randomBytes(20);
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const byte of bytes) bits += byte.toString(2).padStart(8, '0');
+  let output = '';
+  for (let offset = 0; offset < bits.length; offset += 5) {
+    output += alphabet[parseInt(bits.slice(offset, offset + 5).padEnd(5, '0'), 2)];
+  }
+  return output;
 }
 
 function base32Decode(input: string): Buffer {
