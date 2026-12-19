@@ -10,6 +10,7 @@ declare module 'express-session' {
       roleCodes: string[];
       departmentIds: string[];
       permissions: string[];
+      mustChangePassword: boolean;
     };
   }
 }
