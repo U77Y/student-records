@@ -614,11 +614,16 @@ try {
     method: 'POST', cookie: newStaffCookie, body: { currentPassword: staffPermanentPassword }
   });
   assert.equal(staffMfaSetup.response.status, 200);
+  const staffEnrollmentTotpCode = makeTotp(staffMfaSetup.data.secret);
   const staffMfaConfirm = await request('/api/auth/mfa/confirm', {
     method: 'POST', cookie: newStaffCookie,
-    body: { currentPassword: staffPermanentPassword, code: makeTotp(staffMfaSetup.data.secret) }
+    body: { currentPassword: staffPermanentPassword, code: staffEnrollmentTotpCode }
   });
   assert.equal(staffMfaConfirm.response.status, 200);
+  const staffEnrollmentCodeReplay = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'finance.staff.test', password: staffPermanentPassword, mfaCode: staffEnrollmentTotpCode }
+  });
+  assert.equal(staffEnrollmentCodeReplay.response.status, 401, 'The TOTP used to confirm enrollment must not be reusable for login');
   const staffTotpCode = makeTotp(staffMfaSetup.data.secret, Date.now() + 30000);
   const staffTotpAttempts = await Promise.all([1, 2].map(() => request('/api/auth/login', {
     method: 'POST', body: { username: 'finance.staff.test', password: staffPermanentPassword, mfaCode: staffTotpCode }
@@ -956,13 +961,18 @@ try {
   )).rows[0].mfa_pending_secret_encrypted;
   assert.notEqual(encryptedPendingSecret, mfaSetup.data.secret, 'Authenticator secret must not be stored in plaintext');
   assert.equal(decryptMfaSecret(encryptedPendingSecret), mfaSetup.data.secret, 'Encrypted authenticator secret must decrypt correctly with the dedicated key');
+  const ownerEnrollmentTotpCode = makeTotp(mfaSetup.data.secret);
   const mfaConfirm = await request('/api/auth/mfa/confirm', {
     method: 'POST', cookie: ownerCookie,
-    body: { code: makeTotp(mfaSetup.data.secret), currentPassword: password }
+    body: { code: ownerEnrollmentTotpCode, currentPassword: password }
   });
   assert.equal(mfaConfirm.response.status, 200, `MFA confirmation failed: ${JSON.stringify(mfaConfirm.data)}`);
   assert.equal(mfaConfirm.data.enabled, true);
   assert.equal(mfaConfirm.data.recoveryCodes.length, 10);
+  const ownerEnrollmentCodeReplay = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'institution.owner.test', password, mfaCode: ownerEnrollmentTotpCode }
+  });
+  assert.equal(ownerEnrollmentCodeReplay.response.status, 401, 'The TOTP used to confirm enrollment must not be reusable for login');
   const storedRecoveryHashes = (await pool.query(
     "SELECT code_hash FROM user_mfa_recovery_codes WHERE user_id = (SELECT id FROM users WHERE username = 'institution.owner.test') ORDER BY id"
   )).rows.map(row => row.code_hash);
