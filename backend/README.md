@@ -20,13 +20,17 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 - `POST /api/users/staff-requests` — HOD requests an account for an assigned department.
 - `GET /api/users/staff-requests` — administrator lists account requests.
 - `POST /api/users/staff-requests/:requestId/review` — administrator approves or rejects a request.
+- `GET /api/finance/payments` — list Finance payment submissions.
+- `POST /api/finance/payments` — submit a payment record.
+- `GET /api/finance/payments/:paymentId/events` — view payment submission and review history.
+- `POST /api/finance/payments/:paymentId/review` — Finance HOD verifies or rejects a pending payment.
 
 ## Setup
 
 1. Install Node.js 20+ and PostgreSQL.
 2. Create an empty database for the project.
 3. Copy `.env.example` to `.env` and set a strong random `SESSION_SECRET` (32+ characters) and the correct `DATABASE_URL`.
-4. Apply `migrations/001_initial_schema.sql`, `migrations/002_account_provisioning.sql`, `migrations/003_owner_dashboard.sql`, then `migrations/004_admin_dashboard.sql` to the database.
+4. Apply `migrations/001_initial_schema.sql`, `migrations/002_account_provisioning.sql`, `migrations/003_owner_dashboard.sql`, then `migrations/004_admin_dashboard.sql`, then `migrations/005_finance_payments.sql` to the database.
 5. Run `npm install`, `npm run typecheck`, `npm run build`, then `npm start`.
 
 ## One-time initial owner bootstrap
@@ -74,4 +78,11 @@ The institution owner can view administrator accounts, create administrator acco
 
 ## Not yet implemented
 
-This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, full audit event service, password reset/MFA, campus scoping and automated tests remain to be implemented. Account provisioning endpoints and management screens are implemented but have not yet been runtime-tested. The static frontend now calls the backend login, session restore and logout endpoints; its student/finance/academic records remain browser-local prototype data and are not backed by PostgreSQL. The static frontend still uses prototype storage for student/finance/academic data; account provisioning is API-only and has no management UI yet.
+This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, password reset/MFA, campus scoping and automated tests remain outstanding. Account provisioning and the Finance payment register have passed CI syntax/typecheck/build checks but still require browser and live PostgreSQL integration testing. The student and academic records remain browser-local prototype data; they are not backed by PostgreSQL. Authenticated Finance workspace users now use the PostgreSQL-backed payment register rather than the older local Finance prototype.
+
+
+## Finance & Accounting — payment register (phase 1)
+
+Finance payment records are stored in PostgreSQL. A staff/HOD account must be assigned to an active department named `Finance & Accounting` or coded `FINANCE`; generic staff/HOD accounts in other departments are denied by the API. Finance staff can submit and view records. A Finance HOD can verify or reject pending submissions. Each submission and decision writes a payment-event row and an institution-scoped audit event. Payment-event history is append-only, and the API exposes no edit/delete route for payment submissions.
+
+The register captures student reference/name, amount in TZS, payment method, transaction reference (required for bank/mobile money), payment date, optional evidence URL and notes. Evidence URL is a reference only; file upload/storage is not implemented. Verification is a manual college review, not a bank API integration. Student balances, fee schedules, reconciliation, expenses and financial statements are not implemented yet because PostgreSQL student/fee master data and approved workflows are not yet in place. Existing accounts must sign out and sign back in after migration `005_finance_payments.sql` so the session receives the new permissions.
