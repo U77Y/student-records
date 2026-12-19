@@ -24,12 +24,13 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '1mb' }));
 
-// SameSite=Lax plus strict Origin checking for state-changing browser requests.
-// Deploy the UI and API on the same trusted site where possible.
+// SameSite=Lax plus exact Origin validation for every state-changing request.
+// Missing Origin is rejected too: accepting it would leave a CSRF bypass for
+// cookie-authenticated endpoints. Browser clients must use the configured UI origin.
 app.use((req, res, next) => {
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     const origin = req.get('origin');
-    if (origin && origin !== env.APP_ORIGIN) {
+    if (origin !== env.APP_ORIGIN) {
       return res.status(403).json({ error: 'ORIGIN_NOT_ALLOWED' });
     }
   }
@@ -51,7 +52,7 @@ app.use(session({
     httpOnly: true,
     secure: isProduction,
     sameSite: 'lax',
-    maxAge: 8 * 60 * 60 * 1000
+    maxAge: 30 * 60 * 1000
   }
 }));
 
