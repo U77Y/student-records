@@ -38,6 +38,7 @@ These documents collect institutional decisions before additional workflows are 
 - [Admissions & Registry requirements discovery checklist](docs/NEMAHAI_ADMISSIONS_REGISTRY_DISCOVERY_CHECKLIST.md)
 - [ICT & System Administration requirements discovery checklist](docs/NEMAHAI_ICT_SYSTEM_ADMINISTRATION_DISCOVERY_CHECKLIST.md)
 - [Reporting, Analytics & Management Dashboard requirements discovery checklist](docs/NEMAHAI_REPORTING_ANALYTICS_MANAGEMENT_DASHBOARD_DISCOVERY_CHECKLIST.md)
+- [Notifications, Communication & Workflow Automation requirements discovery checklist](docs/NEMAHAI_NOTIFICATIONS_COMMUNICATION_WORKFLOW_AUTOMATION_DISCOVERY_CHECKLIST.md)
 - [Department-based user management and RBAC baseline](docs/NEMAHAI_DEPARTMENT_USER_MANAGEMENT_RBAC.md)
 - [Backup and restore runbook draft](backend/docs/backup-and-restore.md)
 
