@@ -200,7 +200,7 @@ financeRouter.get('/payments', requireAuth, requirePermission('finance.payments.
       pool.query(paymentSelect + where + ` ORDER BY p.created_at DESC, p.id DESC LIMIT $8 OFFSET $9`,
         [...params, parsedLimit, parsedOffset]),
       pool.query(`SELECT COUNT(*)::int AS total
-        FROM finance_payments p JOIN users submitter ON submitter.id = p.submitted_by` + where, params),
+        FROM finance_payments p JOIN users submitter ON submitter.id = p.submitted_by AND submitter.institution_id = p.institution_id` + where, params),
       pool.query(`SELECT COUNT(*)::int AS total,
           COUNT(*) FILTER (WHERE p.status = 'pending')::int AS pending,
           COUNT(*) FILTER (WHERE p.status = 'verified')::int AS verified,
