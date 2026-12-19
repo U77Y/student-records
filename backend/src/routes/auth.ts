@@ -426,7 +426,7 @@ authRouter.post('/mfa/disable', requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
     }
     let factorValid = false;
-    if (/^\\d{6}$/.test(parsed.data.code)) {
+    if (/^\d{6}$/.test(parsed.data.code)) {
       factorValid = verifyTotp(decryptMfaSecret(result.rows[0].mfa_secret_encrypted), parsed.data.code);
     } else if (/^[A-Za-z0-9_-]{12,32}$/.test(parsed.data.code)) {
       const recoveryRows = await client.query(
