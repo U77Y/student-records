@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { pool } from '../db';
 import { findUserSessionByKey, listActiveUserSessions } from '../session-management';
 import { requireAuth } from '../middleware/auth';
+import { archivePasswordHash, passwordWasRecentlyUsed } from '../password-history';
 
 export const authRouter = Router();
 
@@ -160,6 +161,11 @@ authRouter.post('/change-password', requireAuth, async (req, res, next) => {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
     }
+    if (await passwordWasRecentlyUsed(client, actor.id, actor.institutionId, parsed.data.newPassword, account.password_hash)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'PASSWORD_REUSE_NOT_ALLOWED' });
+    }
+    await archivePasswordHash(client, actor.id, actor.institutionId, account.password_hash);
     const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
     await client.query(
       'UPDATE users SET password_hash = $1, must_change_password = FALSE, password_changed_at = NOW(), updated_at = NOW() WHERE id = $2 AND institution_id = $3',
