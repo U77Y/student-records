@@ -159,12 +159,6 @@ async function waitForServer() {
 }
 
 try {
-  const missingOrigin = await request('/api/auth/login', {
-    method: 'POST', body: { username: 'nobody', password: 'invalid' }, omitOrigin: true
-  });
-  assert.equal(missingOrigin.response.status, 403, 'State-changing requests without Origin must be rejected');
-  assert.equal(missingOrigin.data.error, 'ORIGIN_NOT_ALLOWED');
-
   const fixtures = await seed();
 
   // Database-level tenant integrity: a Finance payment cannot combine an
@@ -281,6 +275,13 @@ try {
     stdio: 'inherit'
   });
   await waitForServer();
+
+  const missingOrigin = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'nobody', password: 'invalid' }, omitOrigin: true
+  });
+  assert.equal(missingOrigin.response.status, 403, 'State-changing requests without Origin must be rejected');
+  assert.equal(missingOrigin.data.error, 'ORIGIN_NOT_ALLOWED');
+
 
   const unauthenticated = await request('/api/finance/payments');
   assert.equal(unauthenticated.response.status, 401, 'Unauthenticated access must be denied');
