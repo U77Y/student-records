@@ -213,6 +213,25 @@ usersRouter.post('/staff-requests', requireAuth, requirePermission('staff.reques
   }
 });
 
+// HODs can view only the staff-account requests they personally submitted.
+usersRouter.get('/staff-requests/mine', requireAuth, requirePermission('staff.request'), async (req, res, next) => {
+  try {
+    const actor = req.session.user!;
+    const result = await pool.query(
+      `SELECT r.id, r.full_name, r.username, r.requested_role_code, r.reason, r.status,
+              r.department_id, d.name AS department_name, r.created_at,
+              r.reviewed_at, reviewer.full_name AS reviewer_name
+       FROM staff_account_requests r
+       JOIN departments d ON d.id = r.department_id AND d.institution_id = r.institution_id
+       LEFT JOIN users reviewer ON reviewer.id = r.reviewed_by
+       WHERE r.institution_id = $1 AND r.requested_by = $2
+       ORDER BY r.created_at DESC`,
+      [actor.institutionId, actor.id]
+    );
+    res.json({ requests: result.rows });
+  } catch (error) { next(error); }
+});
+
 usersRouter.get('/staff-requests', requireAuth, requirePermission('staff_requests.read'), async (req, res, next) => {
   try {
     const result = await pool.query(
