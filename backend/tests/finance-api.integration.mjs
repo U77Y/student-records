@@ -47,9 +47,9 @@ async function seed() {
   )).rows[0].id;
 
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','staff.create')"
   );
-  assert.equal(grants.rows.length, 10, 'Finance, password reset, account lifecycle and audit permissions must exist after migrations');
+  assert.equal(grants.rows.length, 11, 'Finance, password reset, account lifecycle, audit and provisioning permissions must exist after migrations');
   for (const grant of grants.rows) {
     if (grant.code === 'finance.payments.read' || grant.code === 'finance.payments.create' || grant.code === 'password_reset.request') {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
@@ -57,7 +57,7 @@ async function seed() {
     if (['finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
     }
-    if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff','audit.logs.read_staff'].includes(grant.code)) {
+    if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff','audit.logs.read_staff','staff.create'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRole, grant.id]);
     }
     if (['password_reset.request','password_reset.review_admin','accounts.status.manage_admin','audit.logs.read_all'].includes(grant.code)) {
@@ -273,6 +273,40 @@ try {
 
   const unauthenticated = await request('/api/finance/payments');
   assert.equal(unauthenticated.response.status, 401, 'Unauthenticated access must be denied');
+
+  // Newly provisioned staff must change the initial password before accessing protected modules.
+  const initialStaffPassword = 'Initial-Staff-Password-2026!';
+  const createdStaff = await request('/api/users/staff', {
+    method: 'POST', cookie: await login('system.admin.test'),
+    body: { username: 'newly.provisioned.staff', fullName: 'Newly Provisioned Staff', password: initialStaffPassword, roleCode: 'staff', departmentId: fixtures.finance }
+  });
+  assert.equal(createdStaff.response.status, 201, `Admin staff provisioning failed: ${JSON.stringify(createdStaff.data)}`);
+  assert.equal(createdStaff.data.user.must_change_password, true, 'New staff account must be flagged for forced password change');
+  const newHireCookie = await login('newly.provisioned.staff', initialStaffPassword);
+  const newHireMe = await request('/api/auth/me', { cookie: newHireCookie });
+  assert.equal(newHireMe.response.status, 200);
+  assert.equal(newHireMe.data.user.mustChangePassword, true);
+  const newHireBlocked = await request('/api/finance/payments', { cookie: newHireCookie });
+  assert.equal(newHireBlocked.response.status, 403);
+  assert.equal(newHireBlocked.data.error, 'PASSWORD_CHANGE_REQUIRED');
+  const wrongCurrentPassword = await request('/api/auth/change-password', {
+    method: 'POST', cookie: newHireCookie,
+    body: { currentPassword: 'Wrong-Initial-Password-2026!', newPassword: 'Permanent-Staff-Password-2026!' }
+  });
+  assert.equal(wrongCurrentPassword.response.status, 400);
+  const changedInitialPassword = await request('/api/auth/change-password', {
+    method: 'POST', cookie: newHireCookie,
+    body: { currentPassword: initialStaffPassword, newPassword: 'Permanent-Staff-Password-2026!' }
+  });
+  assert.equal(changedInitialPassword.response.status, 200);
+  const newHireAccess = await request('/api/finance/payments', { cookie: newHireCookie });
+  assert.equal(newHireAccess.response.status, 200, 'Changing initial password must unlock authorised modules');
+  const newHireMeAfterChange = await request('/api/auth/me', { cookie: newHireCookie });
+  assert.equal(newHireMeAfterChange.data.user.mustChangePassword, false);
+  const oldInitialLogin = await request('/api/auth/login', { method: 'POST', body: { username: 'newly.provisioned.staff', password: initialStaffPassword } });
+  assert.equal(oldInitialLogin.response.status, 401, 'Initial password must stop working after forced change');
+  const permanentLogin = await login('newly.provisioned.staff', 'Permanent-Staff-Password-2026!');
+  assert.equal((await request('/api/auth/me', { cookie: permanentLogin })).data.user.mustChangePassword, false);
 
   const staffCookie = await login('finance.staff.test');
   const hodCookie = await login('finance.hod.test');
