@@ -52,9 +52,9 @@ async function createAccount(client: any, args: {
   const hash = await bcrypt.hash(args.password, 12);
   const created = await client.query(
     `INSERT INTO users
-       (institution_id, username, full_name, password_hash, status, is_active, created_by, approved_by, approved_at)
-     VALUES ($1, $2, $3, $4, 'active', TRUE, $5, $5, NOW())
-     RETURNING id, username, full_name, status, created_at`,
+       (institution_id, username, full_name, password_hash, status, is_active, must_change_password, created_by, approved_by, approved_at)
+     VALUES ($1, $2, $3, $4, 'active', TRUE, TRUE, $5, $5, NOW())
+     RETURNING id, username, full_name, status, must_change_password, created_at`,
     [args.institutionId, args.username, args.fullName, hash, args.actorId]
   );
   const user = created.rows[0];
@@ -416,7 +416,7 @@ usersRouter.post('/password-reset-requests/:requestId/review', requireAuth, asyn
     if (parsed.data.decision === 'approve') {
       const passwordHash = await bcrypt.hash(parsed.data.newPassword!, 12);
       await client.query(
-        'UPDATE users SET password_hash = $1, password_changed_at = NOW(), updated_at = NOW() WHERE id = $2 AND institution_id = $3',
+        'UPDATE users SET password_hash = $1, must_change_password = TRUE, password_changed_at = NOW(), updated_at = NOW() WHERE id = $2 AND institution_id = $3',
         [passwordHash, reset.target_user_id, actor.institutionId]
       );
       // Invalidate every existing session for the account, including other devices.
