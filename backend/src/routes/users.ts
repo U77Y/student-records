@@ -557,6 +557,13 @@ usersRouter.get('/audit-logs', requireAuth, async (req, res, next) => {
            OR (a.action = 'account.created' AND a.details->>'roleCode' IN ('hod', 'staff'))
            OR (a.action IN ('account.suspended', 'account.reactivated') AND a.details->>'roleCode' IN ('hod', 'staff'))
            OR (a.action IN ('password_reset.approved', 'password_reset.rejected') AND a.details->>'targetRole' IN ('hod', 'staff'))
+           OR (a.action = 'password.changed' AND EXISTS (
+             SELECT 1 FROM user_roles changed_ur
+             JOIN roles changed_role ON changed_role.id = changed_ur.role_id
+               AND changed_role.institution_id = a.institution_id
+             WHERE changed_ur.user_id = a.actor_user_id
+               AND changed_role.code IN ('hod', 'staff')
+           ))
            OR (a.action = 'password_reset.requested' AND EXISTS (
              SELECT 1 FROM users reset_target
              JOIN user_roles reset_ur ON reset_ur.user_id = reset_target.id
