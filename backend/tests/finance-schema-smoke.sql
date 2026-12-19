@@ -108,6 +108,13 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'MFA pending enrollment expiry column was not created';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'users'
+      AND column_name = 'mfa_last_totp_step'
+  ) THEN
+    RAISE EXCEPTION 'TOTP replay protection counter was not created';
+  END IF;
   IF to_regclass('public.mfa_reset_requests') IS NULL THEN
     RAISE EXCEPTION 'MFA reset request table was not created';
   END IF;
