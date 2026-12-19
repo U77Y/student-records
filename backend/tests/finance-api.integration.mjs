@@ -94,7 +94,8 @@ async function seed() {
     foreignPaymentId,
     staffId: await makeUser('finance.staff.test', 'Finance Staff Test', staffRole, finance),
     hodId: await makeUser('finance.hod.test', 'Finance HOD Test', hodRole, finance),
-    otherStaffId: await makeUser('ict.staff.test', 'ICT Staff Test', staffRole, ict)
+    otherStaffId: await makeUser('ict.staff.test', 'ICT Staff Test', staffRole, ict),
+    staffRoleId: staffRole
   };
 }
 
@@ -432,6 +433,21 @@ try {
   assert.equal(decimalSummary.data.totals.totalSubmittedAmount, '0.30', 'Decimal aggregation must avoid floating-point rounding errors');
   assert.equal(decimalSummary.data.totals.pendingAmount, '0.30');
   assert.equal(decimalSummary.data.byMethod[0].totalSubmittedAmount, '0.30', 'Payment-method totals must preserve exact decimal values');
+
+  // Existing sessions must pick up permission revocations immediately.
+  await pool.query(
+    `DELETE FROM role_permissions
+     WHERE role_id = $1
+       AND permission_id = (SELECT id FROM permissions WHERE code = 'finance.payments.read')`,
+    [fixtures.staffRoleId]
+  );
+  const revokedPermission = await request('/api/finance/payments', { cookie: staffCookie });
+  assert.equal(revokedPermission.response.status, 403, 'Permission revocation must take effect for an existing session');
+
+  // Account suspension must invalidate an already-authenticated session.
+  await pool.query("UPDATE users SET status = 'suspended', is_active = FALSE WHERE id = $1", [fixtures.staffId]);
+  const suspendedSession = await request('/api/finance/payments', { cookie: staffCookie });
+  assert.equal(suspendedSession.response.status, 401, 'Suspending an account must invalidate its existing session');
 
   console.log('Finance API integration tests: PASS');
   console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
