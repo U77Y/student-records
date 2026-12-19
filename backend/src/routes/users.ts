@@ -42,8 +42,8 @@ async function roleId(client: any, institutionId: string, code: string): Promise
 async function assignRole(client: any, userId: string, role: string, institutionId: string, actorId: string) {
   const id = await roleId(client, institutionId, role);
   await client.query(
-    'INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1, $2, $3)',
-    [userId, id, actorId]
+    'INSERT INTO user_roles (user_id, role_id, institution_id, assigned_by) VALUES ($1, $2, $3, $4)',
+    [userId, id, institutionId, actorId]
   );
 }
 
@@ -63,8 +63,8 @@ async function createAccount(client: any, args: {
   await assignRole(client, user.id, args.roleCode, args.institutionId, args.actorId);
   if (args.departmentId) {
     await client.query(
-      'INSERT INTO user_departments (user_id, department_id, assigned_by) VALUES ($1, $2, $3)',
-      [user.id, args.departmentId, args.actorId]
+      'INSERT INTO user_departments (user_id, department_id, institution_id, assigned_by) VALUES ($1, $2, $3, $4)',
+      [user.id, args.departmentId, args.institutionId, args.actorId]
     );
   }
   await audit(client, args.institutionId, args.actorId, 'account.created', user.id, {
