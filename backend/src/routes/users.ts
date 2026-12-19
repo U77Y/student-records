@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { pool } from '../db';
 import { findUserSessionByKey, listActiveUserSessions } from '../session-management';
 import { requireAuth, requirePermission } from '../middleware/auth';
+import { archivePasswordHash, passwordWasRecentlyUsed } from '../password-history';
 
 export const usersRouter = Router();
 
@@ -384,7 +385,7 @@ usersRouter.post('/password-reset-requests/:requestId/review', requireAuth, asyn
   try {
     await client.query('BEGIN');
     const found = await client.query(
-      `SELECT pr.*, target.username, target_role.code AS target_role
+      `SELECT pr.*, target.username, target.password_hash, target_role.code AS target_role
        FROM password_reset_requests pr
        JOIN users target ON target.id = pr.target_user_id AND target.institution_id = pr.institution_id
        JOIN user_roles ur ON ur.user_id = target.id
@@ -415,6 +416,11 @@ usersRouter.post('/password-reset-requests/:requestId/review', requireAuth, asyn
     }
 
     if (parsed.data.decision === 'approve') {
+      if (await passwordWasRecentlyUsed(client, reset.target_user_id, actor.institutionId, parsed.data.newPassword!, reset.password_hash)) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ error: 'PASSWORD_REUSE_NOT_ALLOWED' });
+      }
+      await archivePasswordHash(client, reset.target_user_id, actor.institutionId, reset.password_hash);
       const passwordHash = await bcrypt.hash(parsed.data.newPassword!, 12);
       await client.query(
         'UPDATE users SET password_hash = $1, must_change_password = TRUE, password_changed_at = NOW(), updated_at = NOW() WHERE id = $2 AND institution_id = $3',
