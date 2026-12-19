@@ -34,6 +34,7 @@ These documents collect institutional decisions before additional workflows are 
 - [Academic & Examination requirements discovery checklist](docs/NEMAHAI_ACADEMIC_EXAMINATION_DISCOVERY_CHECKLIST.md)
 - [Department Workflow Specifications — Batch 2 (HR, Procurement & Stores, Library, Student Welfare, ICT)](docs/NEMAHAI_DEPARTMENT_WORKFLOW_SPECIFICATIONS_BATCH_2_HR_PROCUREMENT_LIBRARY_WELFARE_ICT.md)
 - [HR & Staff Management requirements discovery checklist](docs/NEMAHAI_HR_STAFF_MANAGEMENT_DISCOVERY_CHECKLIST.md)
+- [Consolidated Requirements Traceability & Cross-Department Validation](docs/NEMAHAI_CONSOLIDATED_REQUIREMENTS_TRACEABILITY_CROSS_DEPARTMENT_VALIDATION.md)
 - [Procurement & Stores requirements discovery checklist](docs/NEMAHAI_PROCUREMENT_STORES_DISCOVERY_CHECKLIST.md)
 - [Library Management requirements discovery checklist](docs/NEMAHAI_LIBRARY_MANAGEMENT_DISCOVERY_CHECKLIST.md)
 - [Student Welfare requirements discovery checklist](docs/NEMAHAI_STUDENT_WELFARE_DISCOVERY_CHECKLIST.md)
