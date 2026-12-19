@@ -575,10 +575,10 @@ try {
     method: 'PATCH', cookie: ownerCookie, body: { status: 'active' }
   });
   assert.equal(ownerReactivatesAdmin.response.status, 200);
-  await login('system.admin.test', 'New-Admin-Password-2026!');
+  const adminAfterReactivation = await login('system.admin.test', 'New-Admin-Password-2026!');
 
   const adminCannotSuspendSelf = await request(`/api/users/${fixtures.adminId}/status`, {
-    method: 'PATCH', cookie: refreshedAdminCookie, body: { status: 'suspended' }
+    method: 'PATCH', cookie: adminAfterReactivation, body: { status: 'suspended' }
   });
   assert.equal(adminCannotSuspendSelf.response.status, 403, 'Users cannot change their own account status');
 
