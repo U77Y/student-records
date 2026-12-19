@@ -75,7 +75,7 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
       );
       const evicted = await sessionClient.query(
         `WITH ranked AS (
-           SELECT sid, ROW_NUMBER() OVER (ORDER BY expire DESC, sid) AS position
+           SELECT sid, ROW_NUMBER() OVER (ORDER BY COALESCE(sess->>'authenticatedAt', '0') DESC, sid DESC) AS position
            FROM user_sessions
            WHERE sess->'user'->>'id' = $1 AND expire > NOW()
          ), removed AS (
