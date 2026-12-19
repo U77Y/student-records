@@ -2,6 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { pool } from '../db';
+import { findUserSessionByKey, listActiveUserSessions } from '../session-management';
 import { requireAuth, requirePermission } from '../middleware/auth';
 
 export const usersRouter = Router();
@@ -506,6 +507,83 @@ usersRouter.patch('/:userId/status', requireAuth, async (req, res, next) => {
 });
 
 
+
+const managedSessionKeySchema = z.string().regex(/^[a-f0-9]{64}$/);
+
+async function findManageableSessionTarget(actor: any, targetUserId: string) {
+  if (targetUserId === actor.id) return { forbidden: true as const };
+  const result = await pool.query(
+    `SELECT u.id, u.username, array_agg(DISTINCT r.code) AS role_codes
+     FROM users u
+     JOIN user_roles ur ON ur.user_id = u.id
+     JOIN roles r ON r.id = ur.role_id AND r.institution_id = u.institution_id
+     WHERE u.id = $1 AND u.institution_id = $2
+     GROUP BY u.id, u.username`,
+    [targetUserId, actor.institutionId]
+  );
+  if (!result.rowCount) return { missing: true as const };
+  const target = result.rows[0];
+  const roles: string[] = target.role_codes ?? [];
+  const canManageAdmin = roles.length === 1 && roles[0] === 'admin'
+    && actor.roleCodes.includes('owner')
+    && actor.permissions.includes('sessions.manage_admin');
+  const canManageStaff = roles.length === 1 && ['hod', 'staff'].includes(roles[0])
+    && actor.roleCodes.includes('admin')
+    && actor.permissions.includes('sessions.manage_staff');
+  if (!canManageAdmin && !canManageStaff) return { forbidden: true as const };
+  return { target: { id: target.id, username: target.username, roleCode: roles[0] } };
+}
+
+usersRouter.get('/:userId/sessions', requireAuth, async (req, res, next) => {
+  const actor = req.session.user!;
+  try {
+    const access = await findManageableSessionTarget(actor, req.params.userId);
+    if ('missing' in access) return res.status(404).json({ error: 'ACCOUNT_NOT_FOUND' });
+    if ('forbidden' in access) return res.status(403).json({ error: 'SESSION_MANAGEMENT_FORBIDDEN' });
+    const sessions = await listActiveUserSessions(pool, access.target.id, req.sessionID);
+    res.json({
+      target: { id: access.target.id, username: access.target.username, roleCode: access.target.roleCode },
+      sessions,
+      total: sessions.length
+    });
+  } catch (error) { next(error); }
+});
+
+usersRouter.delete('/:userId/sessions/:sessionKey', requireAuth, async (req, res, next) => {
+  const parsed = managedSessionKeySchema.safeParse(req.params.sessionKey);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_SESSION_KEY' });
+  const actor = req.session.user!;
+  const client = await pool.connect();
+  try {
+    const access = await findManageableSessionTarget(actor, req.params.userId);
+    if ('missing' in access) return res.status(404).json({ error: 'ACCOUNT_NOT_FOUND' });
+    if ('forbidden' in access) return res.status(403).json({ error: 'SESSION_MANAGEMENT_FORBIDDEN' });
+    await client.query('BEGIN');
+    const targetSession = await findUserSessionByKey(client, access.target.id, parsed.data);
+    if (!targetSession) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'SESSION_NOT_FOUND' });
+    }
+    await client.query(
+      "DELETE FROM user_sessions WHERE sid = $1 AND sess->'user'->>'id' = $2",
+      [targetSession.sid, access.target.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1, $2, 'session.revoked', 'session', $3, $4::jsonb)`,
+      [actor.institutionId, actor.id, access.target.id, JSON.stringify({
+        targetUserId: access.target.id, targetUsername: access.target.username,
+        targetRole: access.target.roleCode, scope: 'admin_controlled'
+      })]
+    );
+    await client.query('COMMIT');
+    res.json({ revoked: true, targetUsername: access.target.username });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally { client.release(); }
+});
+
 // Institution audit viewer. Owners can inspect all events; Admins see only HOD/Staff activity.
 const auditDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const parsed = new Date(value + 'T00:00:00.000Z');
@@ -554,6 +632,7 @@ usersRouter.get('/audit-logs', requireAuth, async (req, res, next) => {
          ))
          AND ($5::boolean = TRUE OR (
            a.action LIKE 'staff_request.%'
+           OR (a.action = 'session.revoked' AND a.details->>'targetRole' IN ('hod', 'staff'))
            OR (a.action = 'account.created' AND a.details->>'roleCode' IN ('hod', 'staff'))
            OR (a.action IN ('account.suspended', 'account.reactivated') AND a.details->>'roleCode' IN ('hod', 'staff'))
            OR (a.action IN ('password_reset.approved', 'password_reset.rejected') AND a.details->>'targetRole' IN ('hod', 'staff'))
