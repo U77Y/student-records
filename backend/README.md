@@ -9,6 +9,9 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 - `GET /api/auth/me` — current authenticated user, roles, departments and permissions.
 - `POST /api/auth/logout` — destroy current session.
 - `POST /api/auth/change-password` — verify the current password, set a permanent password and invalidate other sessions.
+- `POST /api/auth/mfa/setup` — create an encrypted pending authenticator secret and return the one-time setup secret/otpauth URI.
+- `POST /api/auth/mfa/confirm` — verify a TOTP code, enable MFA and return ten one-time recovery codes.
+- `POST /api/auth/mfa/disable` — disable MFA after current-password and authenticator-code verification.
 - `GET /api/auth/sessions` — list the signed-in user's active sessions using opaque management keys.
 - `DELETE /api/auth/sessions/:sessionKey` — revoke one of the user's other sessions; the current session must use logout.
 - `GET /api/departments` — list active departments in the signed-in user's institution.
@@ -39,8 +42,8 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 
 1. Install Node.js 20+ and PostgreSQL.
 2. Create an empty database for the project.
-3. Copy `.env.example` to `.env` and set a strong random `SESSION_SECRET` (32+ characters) and the correct `DATABASE_URL`.
-4. Apply migrations `001_initial_schema.sql` through `011_password_history.sql` in numeric order to the database.
+3. Copy `.env.example` to `.env` and set a strong random `SESSION_SECRET` (32+ characters), a dedicated random 32-byte `MFA_ENCRYPTION_KEY` (64 hex characters), and the correct `DATABASE_URL`. Keep the MFA key separate from the session secret and back it up securely; losing it makes enrolled authenticator secrets undecryptable.
+4. Apply migrations `001_initial_schema.sql` through `012_totp_mfa.sql` in numeric order to the database.
 5. Run `npm install`, `npm run typecheck`, `npm run build`, then `npm start`.
 
 ## One-time initial owner bootstrap
@@ -70,13 +73,14 @@ No default owner, admin, password or public account-registration endpoint is pro
 - Owner can inspect/revoke Admin sessions; Admin can inspect/revoke HOD/Staff sessions. Session management keys are HMAC-derived and raw session IDs/cookies are never returned by the API. Revocations are audited.
 - Sessions are stored in PostgreSQL and use HttpOnly, SameSite=Lax cookies. Idle sessions expire after 30 minutes; active sessions have a 12-hour absolute lifetime. Each account may have at most five active sessions; a new login evicts the oldest session when needed, and the eviction is audited.
 - Login is rate limited; Helmet headers and server-side permission middleware are enabled.
+- Optional account MFA uses RFC 6238 TOTP (30-second period, six digits, SHA-1) with a ±1-step clock window. Authenticator secrets are encrypted at rest using AES-256-GCM and a dedicated `MFA_ENCRYPTION_KEY`; recovery codes are bcrypt-hashed, displayed once and single-use. Accounts with MFA enabled cannot sign in with password alone. Users should save recovery codes offline. MFA enrollment is currently exposed through the authenticated API; the account-security UI remains to be added.
 - All tenant queries are scoped to the authenticated institution.
 - No role or department self-selection is accepted at login.
 - Do not deploy with development secrets or use real institutional data until deployment, TLS, backup/restore, CSRF review, account provisioning, monitoring and security testing are complete.
 
 ## System Administrator dashboard
 
-The System Administrator can create departments, create HOD/staff accounts assigned to a department, view the institution HOD/staff directory and review HOD staff-account requests. HOD requests are limited to the requester's assigned department. Apply migrations through `011_password_history.sql`; existing administrator sessions must sign out and sign back in to refresh permissions. Department and staff data is served by the PostgreSQL API.
+The System Administrator can create departments, create HOD/staff accounts assigned to a department, view the institution HOD/staff directory and review HOD staff-account requests. HOD requests are limited to the requester's assigned department. Apply migrations through `012_totp_mfa.sql`; existing administrator sessions must sign out and sign back in to refresh permissions. Department and staff data is served by the PostgreSQL API.
 
 ## HOD workspace
 
@@ -92,7 +96,7 @@ The institution owner can view administrator accounts, create administrator acco
 
 ## Not yet implemented
 
-This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, MFA, campus scoping and production deployment controls remain outstanding. Login security enforces 30-minute inactivity expiry, 12-hour absolute session lifetime and a five-session per-account limit. Account provisioning, password recovery/rotation, account lifecycle, session management, audit viewing and the Finance payment register have automated CI coverage for syntax/typecheck/build, PostgreSQL migrations and API integration, tenant isolation, and Playwright browser workflows. Production deployment, operational monitoring, backup/restore drills and independent security review remain outstanding. The student and academic records remain browser-local prototype data; they are not backed by PostgreSQL. Authenticated Finance workspace users now use the PostgreSQL-backed payment register rather than the older local Finance prototype.
+This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, campus scoping and production deployment controls remain outstanding. MFA backend enforcement and recovery-code handling are implemented; self-service enrollment UI and a full independent security review remain outstanding. Login security enforces 30-minute inactivity expiry, 12-hour absolute session lifetime and a five-session per-account limit. Account provisioning, password recovery/rotation, account lifecycle, session management, audit viewing and the Finance payment register have automated CI coverage for syntax/typecheck/build, PostgreSQL migrations and API integration, tenant isolation, and Playwright browser workflows. Production deployment, operational monitoring, backup/restore drills and independent security review remain outstanding. The student and academic records remain browser-local prototype data; they are not backed by PostgreSQL. Authenticated Finance workspace users now use the PostgreSQL-backed payment register rather than the older local Finance prototype.
 
 
 ## Finance & Accounting — payment register (phase 1)
