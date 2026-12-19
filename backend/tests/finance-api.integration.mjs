@@ -675,6 +675,48 @@ try {
   assert.equal(resetTemporaryLogin.response.status, 401, 'Reset temporary password must stop working after the user chooses a permanent password');
 
   // Admin password reset is reserved to the Owner, not another Admin.
+  const adminMfaSetup = await request('/api/auth/mfa/setup', {
+    method: 'POST', cookie: refreshedAdminCookie, body: { currentPassword: adminPermanentPassword }
+  });
+  assert.equal(adminMfaSetup.response.status, 200);
+  const adminMfaConfirm = await request('/api/auth/mfa/confirm', {
+    method: 'POST', cookie: refreshedAdminCookie,
+    body: { currentPassword: adminPermanentPassword, code: makeTotp(adminMfaSetup.data.secret) }
+  });
+  assert.equal(adminMfaConfirm.response.status, 200);
+  const adminMfaRecovery = await request('/api/auth/mfa/recovery-request', {
+    method: 'POST',
+    body: { username: 'system.admin.test', password: adminPermanentPassword, reason: 'Lost administrator authenticator and recovery codes' }
+  });
+  assert.equal(adminMfaRecovery.response.status, 202);
+  const ownerAdminMfaQueue = await request('/api/users/mfa-reset-requests', { cookie: ownerCookie });
+  assert.equal(ownerAdminMfaQueue.response.status, 200);
+  assert.ok(ownerAdminMfaQueue.data.requests.some(item => item.target_username === 'system.admin.test'));
+  const adminCannotReviewAdminMfa = await request('/api/users/mfa-reset-requests/' +
+    ownerAdminMfaQueue.data.requests.find(item => item.target_username === 'system.admin.test').id + '/review', {
+      method: 'POST', cookie: refreshedAdminCookie, body: { decision: 'approve' }
+    });
+  assert.equal(adminCannotReviewAdminMfa.response.status, 403, 'Admin cannot approve administrator MFA recovery');
+  const ownerApprovesAdminMfa = await request('/api/users/mfa-reset-requests/' +
+    ownerAdminMfaQueue.data.requests.find(item => item.target_username === 'system.admin.test').id + '/review', {
+      method: 'POST', cookie: ownerCookie, body: { decision: 'approve' }
+    });
+  assert.equal(ownerApprovesAdminMfa.response.status, 200);
+  assert.equal((await request('/api/auth/me', { cookie: refreshedAdminCookie })).response.status, 401,
+    'Owner-approved Admin MFA recovery must invalidate all Admin sessions');
+  const adminAfterMfaRecovery = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'system.admin.test', password: adminPermanentPassword }
+  });
+  assert.equal(adminAfterMfaRecovery.response.status, 200, 'Owner-approved Admin MFA recovery must restore password login');
+  const ownerRecoveryAttempt = await request('/api/auth/mfa/recovery-request', {
+    method: 'POST',
+    body: { username: 'institution.owner.test', password, reason: 'Owner recovery must use approved out-of-band procedure' }
+  });
+  assert.equal(ownerRecoveryAttempt.response.status, 202);
+  const ownerRecoveryQueue = await request('/api/users/mfa-reset-requests', { cookie: ownerCookie });
+  assert.ok(!ownerRecoveryQueue.data.requests.some(item => item.target_username === 'institution.owner.test'),
+    'Owner must not create a self-service MFA recovery request');
+
   const adminReset = await request('/api/users/password-reset-requests', {
     method: 'POST', cookie: adminCookie, body: { reason: 'Administrator password recovery' }
   });
