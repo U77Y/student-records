@@ -35,6 +35,7 @@ These documents collect institutional decisions before additional workflows are 
 - [Procurement & Stores requirements discovery checklist](docs/NEMAHAI_PROCUREMENT_STORES_DISCOVERY_CHECKLIST.md)
 - [Library Management requirements discovery checklist](docs/NEMAHAI_LIBRARY_MANAGEMENT_DISCOVERY_CHECKLIST.md)
 - [Student Welfare requirements discovery checklist](docs/NEMAHAI_STUDENT_WELFARE_DISCOVERY_CHECKLIST.md)
+- [Admissions & Registry requirements discovery checklist](docs/NEMAHAI_ADMISSIONS_REGISTRY_DISCOVERY_CHECKLIST.md)
 - [Department-based user management and RBAC baseline](docs/NEMAHAI_DEPARTMENT_USER_MANAGEMENT_RBAC.md)
 - [Backup and restore runbook draft](backend/docs/backup-and-restore.md)
 
