@@ -132,7 +132,7 @@ authRouter.post('/change-password', requireAuth, async (req, res, next) => {
       [actor.institutionId, actor.id, JSON.stringify({ forced: account.must_change_password })]
     );
     await client.query('COMMIT');
-    req.session.user.mustChangePassword = false;
+    req.session.user!.mustChangePassword = false;
     await new Promise<void>((resolve, reject) => {
       req.session.save((error) => error ? reject(error) : resolve());
     });
