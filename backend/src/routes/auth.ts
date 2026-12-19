@@ -7,7 +7,7 @@ import { pool } from '../db';
 import { findUserSessionByKey, listActiveUserSessions } from '../session-management';
 import { requireAuth } from '../middleware/auth';
 import { archivePasswordHash, passwordWasRecentlyUsed } from '../password-history';
-import { decryptMfaSecret, encryptMfaSecret, generateTotpSecret, makeOtpAuthUri, matchingTotpStep, verifyTotp } from '../mfa';
+import { decryptMfaSecret, encryptMfaSecret, generateTotpSecret, makeOtpAuthUri, matchingTotpStep } from '../mfa';
 
 export const authRouter = Router();
 
