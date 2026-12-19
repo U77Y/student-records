@@ -101,6 +101,32 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_mfa_recovery_codes_user_tenant_fk') THEN
     RAISE EXCEPTION 'MFA recovery code tenant ownership constraint was not created';
   END IF;
+  IF to_regclass('public.mfa_reset_requests') IS NULL THEN
+    RAISE EXCEPTION 'MFA reset request table was not created';
+  END IF;
+  IF to_regclass('public.idx_mfa_reset_one_pending_per_target') IS NULL THEN
+    RAISE EXCEPTION 'MFA reset pending uniqueness index was not created';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'mfa_reset_request_target_tenant_fk') THEN
+    RAISE EXCEPTION 'MFA reset target tenant constraint was not created';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'mfa_reset_request_reviewer_tenant_fk') THEN
+    RAISE EXCEPTION 'MFA reset reviewer tenant constraint was not created';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
+    JOIN permissions p ON p.id = rp.permission_id
+    WHERE r.code = 'admin' AND p.code = 'mfa.reset.review_staff'
+  ) THEN
+    RAISE EXCEPTION 'Admin MFA recovery permission was not assigned';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
+    JOIN permissions p ON p.id = rp.permission_id
+    WHERE r.code = 'owner' AND p.code = 'mfa.reset.review_admin'
+  ) THEN
+    RAISE EXCEPTION 'Owner MFA recovery permission was not assigned';
+  END IF;
   IF to_regclass('public.user_sessions') IS NULL THEN
     RAISE EXCEPTION 'PostgreSQL user session table was not created';
   END IF;
