@@ -525,7 +525,7 @@ usersRouter.post('/mfa-reset-requests/:requestId/review', requireAuth, async (re
       await client.query(
         `UPDATE users
          SET mfa_enabled = FALSE, mfa_secret_encrypted = NULL,
-             mfa_pending_secret_encrypted = NULL, mfa_enabled_at = NULL,
+             mfa_pending_secret_encrypted = NULL, mfa_pending_secret_created_at = NULL, mfa_enabled_at = NULL,
              updated_at = NOW()
          WHERE id = $1 AND institution_id = $2`,
         [recovery.target_user_id, actor.institutionId]
