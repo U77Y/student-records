@@ -667,6 +667,8 @@ try {
   });
   assert.equal(staffCanSignInAfterMfaRecovery.response.status, 200, 'Approved MFA reset must allow a fresh password login');
   const staffAfterMfaRecoveryCookie = await login('finance.staff.test', staffPermanentPassword);
+  const staffCannotReadMfaRecoveryQueue = await request('/api/users/mfa-reset-requests', { cookie: staffAfterMfaRecoveryCookie });
+  assert.equal(staffCannotReadMfaRecoveryQueue.response.status, 403, 'Staff must not access the MFA recovery approval queue');
 
   const staffPreviousPasswordReuse = await request('/api/auth/change-password', {
     method: 'POST', cookie: staffAfterMfaRecoveryCookie,
