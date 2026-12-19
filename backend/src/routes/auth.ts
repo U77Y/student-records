@@ -172,10 +172,14 @@ authRouter.delete('/sessions/:sessionKey', requireAuth, async (req, res, next) =
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'CANNOT_REVOKE_CURRENT_SESSION_USE_LOGOUT' });
     }
-    await client.query(
+    const deleted = await client.query(
       "DELETE FROM user_sessions WHERE sid = $1 AND sess->'user'->>'id' = $2",
       [target.sid, actor.id]
     );
+    if (!deleted.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'SESSION_NOT_FOUND' });
+    }
     await client.query(
       `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
        VALUES ($1, $2, 'session.revoked', 'session', $3, $4::jsonb)`,
