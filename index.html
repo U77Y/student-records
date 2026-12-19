@@ -232,7 +232,7 @@ async function openSecuritySettings(){
   const status=await api('/auth/mfa/status');
   if(status.enabled){
    openModal('Account security — MFA enabled',
-    '<p class="info">Authenticator-based MFA is active. Remaining one-time recovery codes: <b>'+status.recoveryCodesRemaining+'</b>. Keep unused codes offline.</p><form><div class="field"><label>Current password</label><input name="currentPassword" type="password" autocomplete="current-password" required></div><div class="field"><label>Current authenticator code</label><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div><button class="btn danger">Disable MFA</button></form>',
+    '<p class="info">Authenticator-based MFA is active. Remaining one-time recovery codes: <b>'+status.recoveryCodesRemaining+'</b>. Keep unused codes offline.</p><form><div class="field"><label>Current password</label><input name="currentPassword" type="password" autocomplete="current-password" required></div><div class="field"><label>Authenticator code or unused recovery code</label><input name="code" inputmode="text" autocomplete="one-time-code" maxlength="32" required></div><button class="btn danger">Disable MFA</button></form>',
     async fd=>{try{await api('/auth/mfa/disable',{method:'POST',body:JSON.stringify(fd)});$('#modalRoot').innerHTML='';toast('MFA disabled');}catch(e){toast(e.message==='CURRENT_PASSWORD_INCORRECT'?'Current password is incorrect':'MFA could not be disabled');}});
   }else{
    openModal('Enable authenticator MFA',
