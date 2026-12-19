@@ -47,9 +47,9 @@ async function seed() {
   )).rows[0].id;
 
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','staff.create')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create')"
   );
-  assert.equal(grants.rows.length, 11, 'Finance, password reset, account lifecycle, audit and provisioning permissions must exist after migrations');
+  assert.equal(grants.rows.length, 13, 'Finance, password reset, account lifecycle, audit, session and provisioning permissions must exist after migrations');
   for (const grant of grants.rows) {
     if (grant.code === 'finance.payments.read' || grant.code === 'finance.payments.create' || grant.code === 'password_reset.request') {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
@@ -57,10 +57,10 @@ async function seed() {
     if (['finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
     }
-    if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff','audit.logs.read_staff','staff.create'].includes(grant.code)) {
+    if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff','audit.logs.read_staff','sessions.manage_staff','staff.create'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRole, grant.id]);
     }
-    if (['password_reset.request','password_reset.review_admin','accounts.status.manage_admin','audit.logs.read_all'].includes(grant.code)) {
+    if (['password_reset.request','password_reset.review_admin','accounts.status.manage_admin','audit.logs.read_all','sessions.manage_admin'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ownerRole, grant.id]);
     }
   }
@@ -287,6 +287,16 @@ try {
   assert.equal(newHireMe.response.status, 200);
   const newHireOtherDeviceCookie = await login('newly.provisioned.staff', initialStaffPassword);
   assert.equal(newHireMe.data.user.mustChangePassword, true);
+  const ownSessions = await request('/api/auth/sessions', { cookie: newHireCookie });
+  assert.equal(ownSessions.response.status, 200);
+  assert.equal(ownSessions.data.total, 2, 'User should see both active sessions for their own account');
+  assert.equal(ownSessions.data.sessions.filter((item) => item.isCurrent).length, 1);
+  assert.ok(ownSessions.data.sessions.every((item) => /^[a-f0-9]{64}$/.test(item.sessionKey)), 'Session IDs must be represented by opaque management keys');
+  const otherSessionKey = ownSessions.data.sessions.find((item) => !item.isCurrent).sessionKey;
+  const selfRevokesOther = await request('/api/auth/sessions/' + otherSessionKey, { method: 'DELETE', cookie: newHireCookie });
+  assert.equal(selfRevokesOther.response.status, 200);
+  assert.equal((await request('/api/auth/me', { cookie: newHireOtherDeviceCookie })).response.status, 401, 'Self-service revocation must immediately invalidate the selected session');
+  const newHirePasswordChangeOtherDeviceCookie = await login('newly.provisioned.staff', initialStaffPassword);
   const newHireBlocked = await request('/api/finance/payments', { cookie: newHireCookie });
   assert.equal(newHireBlocked.response.status, 403);
   assert.equal(newHireBlocked.data.error, 'PASSWORD_CHANGE_REQUIRED');
@@ -307,7 +317,7 @@ try {
   assert.equal(changedInitialPassword.response.status, 200);
   const newHireAccess = await request('/api/finance/payments', { cookie: newHireCookie });
   assert.equal(newHireAccess.response.status, 200, 'Changing initial password must unlock authorised modules');
-  const invalidatedOtherDevice = await request('/api/auth/me', { cookie: newHireOtherDeviceCookie });
+  const invalidatedOtherDevice = await request('/api/auth/me', { cookie: newHirePasswordChangeOtherDeviceCookie });
   assert.equal(invalidatedOtherDevice.response.status, 401, 'Changing a password must invalidate sessions on other devices');
   const newHireMeAfterChange = await request('/api/auth/me', { cookie: newHireCookie });
   assert.equal(newHireMeAfterChange.data.user.mustChangePassword, false);
@@ -612,6 +622,42 @@ try {
   assert.equal((await request('/api/auth/me', { cookie: refreshedAdminCookie })).data.user.mustChangePassword, false);
   const adminResetTemporaryLogin = await request('/api/auth/login', { method: 'POST', body: { username: 'system.admin.test', password: 'New-Admin-Password-2026!' } });
   assert.equal(adminResetTemporaryLogin.response.status, 401);
+
+
+  // Role-scoped session administration: Admin manages HOD/Staff; Owner manages Admin only.
+  const managedHireCookie = await login('newly.provisioned.staff', 'Permanent-Staff-Password-2026!');
+  const adminStaffSessions = await request('/api/users/' + createdStaff.data.user.id + '/sessions', { cookie: refreshedAdminCookie });
+  assert.equal(adminStaffSessions.response.status, 200);
+  assert.ok(adminStaffSessions.data.total >= 2, 'Admin should see active sessions for a staff account');
+  const adminRevokesStaffSession = await request(
+    '/api/users/' + createdStaff.data.user.id + '/sessions/' + adminStaffSessions.data.sessions[0].sessionKey,
+    { method: 'DELETE', cookie: refreshedAdminCookie }
+  );
+  assert.equal(adminRevokesStaffSession.response.status, 200);
+  const staffSessionsAfterAdminRevoke = await request('/api/users/' + createdStaff.data.user.id + '/sessions', { cookie: refreshedAdminCookie });
+  assert.equal(staffSessionsAfterAdminRevoke.data.total, adminStaffSessions.data.total - 1);
+  const staffCannotManageAnotherAccount = await request('/api/users/' + fixtures.staffId + '/sessions', { cookie: newHireCookie });
+  assert.equal(staffCannotManageAnotherAccount.response.status, 403);
+  const adminCannotManageAdminSessions = await request('/api/users/' + fixtures.adminId + '/sessions', { cookie: refreshedAdminCookie });
+  assert.equal(adminCannotManageAdminSessions.response.status, 403);
+  const ownerCannotManageStaffSessions = await request('/api/users/' + createdStaff.data.user.id + '/sessions', { cookie: ownerCookie });
+  assert.equal(ownerCannotManageStaffSessions.response.status, 403);
+  const adminOtherSessionCookie = await login('system.admin.test', adminPermanentPassword);
+  const ownerAdminSessions = await request('/api/users/' + fixtures.adminId + '/sessions', { cookie: ownerCookie });
+  assert.equal(ownerAdminSessions.response.status, 200);
+  assert.ok(ownerAdminSessions.data.total >= 2, 'Owner should see active sessions for administrator accounts');
+  const ownerRevokesAdminSession = await request(
+    '/api/users/' + fixtures.adminId + '/sessions/' + ownerAdminSessions.data.sessions[0].sessionKey,
+    { method: 'DELETE', cookie: ownerCookie }
+  );
+  assert.equal(ownerRevokesAdminSession.response.status, 200);
+  const ownerAdminSessionsAfter = await request('/api/users/' + fixtures.adminId + '/sessions', { cookie: ownerCookie });
+  assert.equal(ownerAdminSessionsAfter.data.total, ownerAdminSessions.data.total - 1);
+  const ownerOwnSessions = await request('/api/auth/sessions', { cookie: ownerCookie });
+  assert.equal(ownerOwnSessions.response.status, 200);
+  assert.ok(ownerOwnSessions.data.total >= 1, 'Owner can also inspect own active sessions');
+  const ownerCannotRevokeOwnCurrent = await request('/api/auth/sessions/' + ownerOwnSessions.data.sessions.find((item) => item.isCurrent).sessionKey, { method: 'DELETE', cookie: ownerCookie });
+  assert.equal(ownerCannotRevokeOwnCurrent.response.status, 409, 'Current session must be closed through logout, not remote revocation');
 
   // Account lifecycle is role-scoped and audited: Admin manages HOD/Staff; Owner manages Admin.
   const otherStaffCookie = await login('ict.staff.test');
