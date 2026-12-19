@@ -269,6 +269,21 @@ try {
     'Department assignment must reject an assigner from another institution'
   );
   await assert.rejects(
+    pool.query("INSERT INTO departments (institution_id, code, name, created_by) VALUES ($1,'CROSS-TENANT-CREATOR','Invalid creator',$2)", [fixtures.institution, fixtures.foreignUserId]),
+    (error) => error.code === '23503',
+    'Department creator must belong to the same institution'
+  );
+  await assert.rejects(
+    pool.query("INSERT INTO users (institution_id, username, full_name, password_hash, created_by) VALUES ($1,'cross.tenant.creator','Invalid creator',$2,$3)", [fixtures.institution, 'not-a-real-hash', fixtures.foreignUserId]),
+    (error) => error.code === '23503',
+    'User creator must belong to the same institution'
+  );
+  await assert.rejects(
+    pool.query("INSERT INTO users (institution_id, username, full_name, password_hash, approved_by) VALUES ($1,'cross.tenant.approver','Invalid approver',$2,$3)", [fixtures.institution, 'not-a-real-hash', fixtures.foreignUserId]),
+    (error) => error.code === '23503',
+    'User approver must belong to the same institution'
+  );
+  await assert.rejects(
     pool.query("INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type) VALUES ($1,$2,'cross_tenant.test','user')", [fixtures.institution, fixtures.foreignUserId]),
     (error) => error.code === '23503',
     'Audit log must reject an actor from another institution'
