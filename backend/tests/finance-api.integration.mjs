@@ -766,7 +766,7 @@ try {
   const absoluteCookie = await login('ict.staff.test');
   await pool.query(
     `UPDATE user_sessions
-     SET sess = jsonb_set(sess::json, '{authenticatedAt}', to_jsonb((EXTRACT(EPOCH FROM NOW()) * 1000 - 13 * 60 * 60 * 1000)::bigint))::json
+     SET sess = jsonb_set(sess::jsonb, '{authenticatedAt}', to_jsonb((EXTRACT(EPOCH FROM NOW()) * 1000 - 13 * 60 * 60 * 1000)::bigint))::json
      WHERE sess->'user'->>'id' = $1`,
     [securityUserId]
   );
