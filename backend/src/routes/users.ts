@@ -452,6 +452,114 @@ usersRouter.post('/password-reset-requests/:requestId/review', requireAuth, asyn
 });
 
 
+// MFA recovery is a separate approval path; it never reveals or reissues authenticator secrets.
+usersRouter.get('/mfa-reset-requests', requireAuth, async (req, res, next) => {
+  const actor = req.session.user!;
+  const allowedRoles: string[] = [];
+  if (actor.roleCodes.includes('owner') && actor.permissions.includes('mfa.reset.review_admin')) {
+    allowedRoles.push('admin');
+  }
+  if (actor.roleCodes.includes('admin') && actor.permissions.includes('mfa.reset.review_staff')) {
+    allowedRoles.push('hod', 'staff');
+  }
+  if (!allowedRoles.length) return res.status(403).json({ error: 'MFA_RECOVERY_REVIEW_FORBIDDEN' });
+  try {
+    const result = await pool.query(
+      `SELECT mr.id, mr.reason, mr.created_at,
+              target.id AS target_user_id, target.username AS target_username,
+              target.full_name AS target_full_name, target_role.code AS target_role
+       FROM mfa_reset_requests mr
+       JOIN users target ON target.id = mr.target_user_id AND target.institution_id = mr.institution_id
+       JOIN user_roles target_ur ON target_ur.user_id = target.id
+       JOIN roles target_role ON target_role.id = target_ur.role_id
+         AND target_role.institution_id = target.institution_id
+       WHERE mr.institution_id = $1 AND mr.status = 'pending'
+         AND target_role.code = ANY($2::text[])
+       ORDER BY mr.created_at ASC`,
+      [actor.institutionId, allowedRoles]
+    );
+    res.json({ requests: result.rows });
+  } catch (error) { next(error); }
+});
+
+const mfaResetReviewSchema = z.object({ decision: z.enum(['approve', 'reject']) });
+usersRouter.post('/mfa-reset-requests/:requestId/review', requireAuth, async (req, res, next) => {
+  const parsed = mfaResetReviewSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_MFA_RECOVERY_REVIEW' });
+  const actor = req.session.user!;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      `SELECT mr.*, target.username, target_role.code AS target_role
+       FROM mfa_reset_requests mr
+       JOIN users target ON target.id = mr.target_user_id AND target.institution_id = mr.institution_id
+       JOIN user_roles ur ON ur.user_id = target.id
+       JOIN roles target_role ON target_role.id = ur.role_id
+         AND target_role.institution_id = target.institution_id
+       WHERE mr.id = $1 AND mr.institution_id = $2 AND mr.status = 'pending'
+       FOR UPDATE OF mr, target`,
+      [req.params.requestId, actor.institutionId]
+    );
+    if (!found.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'PENDING_MFA_RECOVERY_NOT_FOUND' });
+    }
+    const recovery = found.rows[0];
+    if (recovery.target_user_id === actor.id) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'CANNOT_REVIEW_OWN_MFA_RECOVERY' });
+    }
+    const canReviewAdmin = recovery.target_role === 'admin'
+      && actor.roleCodes.includes('owner')
+      && actor.permissions.includes('mfa.reset.review_admin');
+    const canReviewStaff = ['hod', 'staff'].includes(recovery.target_role)
+      && actor.roleCodes.includes('admin')
+      && actor.permissions.includes('mfa.reset.review_staff');
+    if (!canReviewAdmin && !canReviewStaff) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'MFA_RECOVERY_REVIEW_FORBIDDEN' });
+    }
+
+    if (parsed.data.decision === 'approve') {
+      await client.query(
+        `UPDATE users
+         SET mfa_enabled = FALSE, mfa_secret_encrypted = NULL,
+             mfa_pending_secret_encrypted = NULL, mfa_enabled_at = NULL,
+             updated_at = NOW()
+         WHERE id = $1 AND institution_id = $2`,
+        [recovery.target_user_id, actor.institutionId]
+      );
+      await client.query(
+        'DELETE FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2',
+        [recovery.target_user_id, actor.institutionId]
+      );
+      await client.query(
+        "DELETE FROM user_sessions WHERE sess->'user'->>'id' = $1",
+        [recovery.target_user_id]
+      );
+    }
+    await client.query(
+      `UPDATE mfa_reset_requests
+       SET status = $1, reviewed_by = $2, reviewed_at = NOW()
+       WHERE id = $3`,
+      [parsed.data.decision === 'approve' ? 'approved' : 'rejected', actor.id, recovery.id]
+    );
+    await audit(client, actor.institutionId, actor.id,
+      parsed.data.decision === 'approve' ? 'mfa.recovery_approved' : 'mfa.recovery_rejected',
+      recovery.id, {
+        targetUserId: recovery.target_user_id,
+        targetUsername: recovery.username,
+        targetRole: recovery.target_role
+      });
+    await client.query('COMMIT');
+    res.json({ status: parsed.data.decision === 'approve' ? 'approved' : 'rejected' });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally { client.release(); }
+});
+
 // Account lifecycle: Owner controls Admin accounts; Admin controls HOD/Staff accounts.
 const accountStatusSchema = z.object({ status: z.enum(['active', 'suspended']) });
 usersRouter.patch('/:userId/status', requireAuth, async (req, res, next) => {
