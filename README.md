@@ -41,6 +41,10 @@ These documents collect institutional decisions before additional workflows are 
 - [Notifications, Communication & Workflow Automation requirements discovery checklist](docs/NEMAHAI_NOTIFICATIONS_COMMUNICATION_WORKFLOW_AUTOMATION_DISCOVERY_CHECKLIST.md)
 - [Student & Staff Self-Service Portals requirements discovery checklist](docs/NEMAHAI_STUDENT_STAFF_SELF_SERVICE_PORTALS_DISCOVERY_CHECKLIST.md)
 - [Data Migration & Legacy Records requirements discovery checklist](docs/NEMAHAI_DATA_MIGRATION_LEGACY_RECORDS_DISCOVERY_CHECKLIST.md)
+- [System Integration & External Services requirements discovery checklist](docs/NEMAHAI_SYSTEM_INTEGRATION_EXTERNAL_SERVICES_DISCOVERY_CHECKLIST.md)
+- [System Architecture & Technical Design discovery checklist](docs/NEMAHAI_SYSTEM_ARCHITECTURE_TECHNICAL_DESIGN_DISCOVERY_CHECKLIST.md)
+- [Database Schema & Data Model discovery checklist](docs/NEMAHAI_DATABASE_SCHEMA_DATA_MODEL_DISCOVERY_CHECKLIST.md)
+- [API Architecture & Backend Service Design discovery checklist](docs/NEMAHAI_API_ARCHITECTURE_BACKEND_SERVICE_DISCOVERY_CHECKLIST.md)
 - [Department-based user management and RBAC baseline](docs/NEMAHAI_DEPARTMENT_USER_MANAGEMENT_RBAC.md)
 - [Backup and restore runbook draft](backend/docs/backup-and-restore.md)
 
