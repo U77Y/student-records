@@ -88,7 +88,9 @@ async function main() {
       ['audit.logs.read_staff', 'Read audit activity involving HOD and staff accounts'],
       ['audit.logs.read_all', 'Read all institution audit activity'],
       ['sessions.manage_staff', 'View and revoke sessions belonging to HOD and staff accounts'],
-      ['sessions.manage_admin', 'View and revoke sessions belonging to administrator accounts']
+      ['sessions.manage_admin', 'View and revoke sessions belonging to administrator accounts'],
+      ['mfa.reset.review_staff', 'Review MFA recovery requests for HOD and staff accounts'],
+      ['mfa.reset.review_admin', 'Review MFA recovery requests for administrator accounts']
     ];
     for (const [code, description] of permissions) {
       await client.query(
@@ -100,10 +102,10 @@ async function main() {
       `INSERT INTO role_permissions (role_id, permission_id)
        SELECT $1, id FROM permissions WHERE code = ANY($2::text[])
        ON CONFLICT DO NOTHING`,
-      [roleId, ['departments.read', 'departments.create', 'admins.create', 'admins.read', 'password_reset.request', 'password_reset.review_admin', 'accounts.status.manage_admin', 'audit.logs.read_all', 'sessions.manage_admin']]
+      [roleId, ['departments.read', 'departments.create', 'admins.create', 'admins.read', 'password_reset.request', 'password_reset.review_admin', 'accounts.status.manage_admin', 'audit.logs.read_all', 'sessions.manage_admin', 'mfa.reset.review_admin']]
     );
     const roleDefinitions = [
-      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.read', 'staff.create', 'staff_requests.read', 'staff_requests.review', 'password_reset.request', 'password_reset.review_staff', 'accounts.status.manage_staff', 'audit.logs.read_staff', 'sessions.manage_staff'] },
+      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.read', 'staff.create', 'staff_requests.read', 'staff_requests.review', 'password_reset.request', 'password_reset.review_staff', 'accounts.status.manage_staff', 'audit.logs.read_staff', 'sessions.manage_staff', 'mfa.reset.review_staff'] },
       { code: 'hod', name: 'Head of Department', description: 'Department-scoped head of department', permissions: ['departments.read', 'staff.request', 'password_reset.request'] },
       { code: 'staff', name: 'Staff', description: 'Institution staff account', permissions: ['departments.read', 'password_reset.request'] }
     ];
