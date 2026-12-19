@@ -818,6 +818,13 @@ try {
 
   // MFA enrollment, encrypted TOTP login enforcement, and single-use recovery codes.
   assert.equal(makeTotp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 59000), '287082', 'TOTP implementation must match RFC 6238 SHA-1 test vector');
+  const mfaStatusBefore = await request('/api/auth/mfa/status', { cookie: ownerCookie });
+  assert.equal(mfaStatusBefore.response.status, 200);
+  assert.equal(mfaStatusBefore.data.enabled, false);
+  const mfaSetupWrongPassword = await request('/api/auth/mfa/setup', {
+    method: 'POST', cookie: ownerCookie, body: { currentPassword: 'incorrect-password' }
+  });
+  assert.equal(mfaSetupWrongPassword.response.status, 400, 'MFA enrollment must require the current password');
   const mfaSetup = await request('/api/auth/mfa/setup', { method: 'POST', cookie: ownerCookie, body: { currentPassword: password } });
   assert.equal(mfaSetup.response.status, 200, `MFA setup failed: ${JSON.stringify(mfaSetup.data)}`);
   assert.ok(mfaSetup.data.secret && mfaSetup.data.otpauthUri.startsWith('otpauth://totp/'));
@@ -828,6 +835,9 @@ try {
   assert.equal(mfaConfirm.response.status, 200, `MFA confirmation failed: ${JSON.stringify(mfaConfirm.data)}`);
   assert.equal(mfaConfirm.data.enabled, true);
   assert.equal(mfaConfirm.data.recoveryCodes.length, 10);
+  const mfaStatusAfter = await request('/api/auth/mfa/status', { cookie: ownerCookie });
+  assert.equal(mfaStatusAfter.data.enabled, true);
+  assert.equal(mfaStatusAfter.data.recoveryCodesRemaining, 10);
   const ownerWithoutMfa = await request('/api/auth/login', {
     method: 'POST', body: { username: 'institution.owner.test', password: password }
   });
