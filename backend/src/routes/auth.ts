@@ -231,6 +231,22 @@ authRouter.post('/change-password', requireAuth, async (req, res, next) => {
 
 
 
+authRouter.get('/mfa/status', requireAuth, async (req, res, next) => {
+  try {
+    const actor = req.session.user!;
+    const result = await pool.query(
+      'SELECT mfa_enabled, mfa_enabled_at, (SELECT COUNT(*)::int FROM user_mfa_recovery_codes rc WHERE rc.user_id = users.id AND rc.institution_id = users.institution_id AND rc.used_at IS NULL) AS recovery_codes_remaining FROM users WHERE id = $1 AND institution_id = $2',
+      [actor.id, actor.institutionId]
+    );
+    if (!result.rowCount) return res.status(404).json({ error: 'ACCOUNT_NOT_FOUND' });
+    res.json({
+      enabled: result.rows[0].mfa_enabled,
+      enabledAt: result.rows[0].mfa_enabled_at,
+      recoveryCodesRemaining: result.rows[0].recovery_codes_remaining
+    });
+  } catch (error) { next(error); }
+});
+
 const mfaCodeSchema = z.object({ code: z.string().regex(/^\d{6}$/) });
 
 authRouter.post('/mfa/setup', requireAuth, async (req, res, next) => {
