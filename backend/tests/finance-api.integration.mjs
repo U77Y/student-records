@@ -666,9 +666,10 @@ try {
     method: 'POST', body: { username: 'finance.staff.test', password: staffPermanentPassword }
   });
   assert.equal(staffCanSignInAfterMfaRecovery.response.status, 200, 'Approved MFA reset must allow a fresh password login');
+  const staffAfterMfaRecoveryCookie = await login('finance.staff.test', staffPermanentPassword);
 
   const staffPreviousPasswordReuse = await request('/api/auth/change-password', {
-    method: 'POST', cookie: newStaffCookie,
+    method: 'POST', cookie: staffAfterMfaRecoveryCookie,
     body: { currentPassword: staffPermanentPassword, newPassword: password }
   });
   assert.equal(staffPreviousPasswordReuse.response.status, 400);
