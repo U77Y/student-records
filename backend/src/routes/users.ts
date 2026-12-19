@@ -294,8 +294,8 @@ usersRouter.post('/staff-requests/:requestId/review', requireAuth, requirePermis
     }
     await client.query(
       `UPDATE staff_account_requests SET status = $1, reviewed_by = $2, reviewed_at = NOW()
-       WHERE id = $3`,
-      [parsed.data.decision === 'approve' ? 'approved' : 'rejected', actor.id, request.id]
+       WHERE id = $3 AND institution_id = $4`,
+      [parsed.data.decision === 'approve' ? 'approved' : 'rejected', actor.id, request.id, actor.institutionId]
     );
     await audit(client, actor.institutionId, actor.id, parsed.data.decision === 'approve' ? 'staff_request.approved' : 'staff_request.rejected', request.id, {
       requestedUsername: request.username
