@@ -26,6 +26,14 @@ A responsive, browser-based prototype for testing the College Student Records wo
 - JSON local backup and basic audit trail.
 - English / Kiswahili interface toggle.
 
+## Requirements discovery documents
+These documents collect institutional decisions before additional workflows are implemented. They are discovery checklists, not approved policy or implemented functionality.
+
+- [Finance requirements discovery checklist](docs/NEMAHAI_FINANCE_DISCOVERY_CHECKLIST.md)
+- [Academic & Examination requirements discovery checklist](docs/NEMAHAI_ACADEMIC_EXAMINATION_DISCOVERY_CHECKLIST.md)
+- [Department-based user management and RBAC baseline](docs/NEMAHAI_DEPARTMENT_USER_MANAGEMENT_RBAC.md)
+- [Backup and restore runbook draft](backend/docs/backup-and-restore.md)
+
 ## Important limitations — NOT production-ready
 This is a **frontend test prototype**, not a secure live college information system.
 
