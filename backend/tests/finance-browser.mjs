@@ -253,7 +253,7 @@ try {
   const mfaSecret = await staffPage.locator('.modal .notice b').innerText();
   assert.match(mfaSecret, /^[A-Z2-7]{32}$/);
   await staffPage.locator('.modal input[name="currentPassword"]').fill(password);
-  await staffPage.locator('.modal input[name="code"]').fill(makeTotp(mfaSecret));
+  await staffPage.locator('.modal input[name="code"]').fill(makeTotp(mfaSecret, Date.now() + 30000));
   await staffPage.locator('.modal form button').click();
   await staffPage.locator('.modal ol li').first().waitFor();
   assert.equal(await staffPage.locator('.modal ol li').count(), 10, 'MFA UI must display all ten one-time recovery codes');
