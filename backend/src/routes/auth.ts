@@ -19,6 +19,8 @@ const loginLimiter = rateLimit({
   message: { error: 'TOO_MANY_LOGIN_ATTEMPTS' }
 });
 
+const dummyPasswordHash = bcrypt.hashSync(randomBytes(32).toString('hex'), 12);
+
 const mfaRecoveryRequestLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   limit: process.env.NODE_ENV === 'test' ? 50 : 3,
@@ -46,7 +48,7 @@ authRouter.post('/mfa/recovery-request', mfaRecoveryRequestLimiter, async (req, 
     const account = found.rows[0];
     const passwordOk = account
       ? await bcrypt.compare(parsed.data.password, account.password_hash)
-      : await bcrypt.compare(parsed.data.password, '$2a$12$C6UzMDM.H6dfI/f/IKcEe.5vZ6G2M2L7n1m6V5d8G2M2L7n1m6V5d8');
+      : await bcrypt.compare(parsed.data.password, dummyPasswordHash);
     if (account && passwordOk && account.mfa_enabled && account.status === 'active' && account.is_active) {
       const client = await pool.connect();
       try {
@@ -307,7 +309,7 @@ authRouter.get('/mfa/status', requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-const mfaCodeSchema = z.object({ code: z.string().regex(/^\d{6}$/) });
+const mfaCodeSchema = z.object({ code: z.string().regex(/^\d{6}$/), currentPassword: z.string().min(1).max(200) });
 
 authRouter.post('/mfa/setup', requireAuth, async (req, res, next) => {
   const parsed = z.object({ currentPassword: z.string().min(1).max(200) }).safeParse(req.body);
@@ -344,7 +346,7 @@ authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
   try {
     await client.query('BEGIN');
     const result = await client.query(
-      'SELECT mfa_pending_secret_encrypted, mfa_enabled FROM users WHERE id = $1 AND institution_id = $2 FOR UPDATE',
+      'SELECT mfa_pending_secret_encrypted, mfa_enabled, password_hash FROM users WHERE id = $1 AND institution_id = $2 FOR UPDATE',
       [actor.id, actor.institutionId]
     );
     if (!result.rowCount || !result.rows[0].mfa_pending_secret_encrypted) {
@@ -354,6 +356,10 @@ authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
     if (result.rows[0].mfa_enabled) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'MFA_ALREADY_ENABLED' });
+    }
+    if (!(await bcrypt.compare(parsed.data.currentPassword, result.rows[0].password_hash))) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
     }
     const secret = decryptMfaSecret(result.rows[0].mfa_pending_secret_encrypted);
     if (!verifyTotp(secret, parsed.data.code)) {
@@ -372,6 +378,10 @@ authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
       );
     }
     await client.query(
+      "DELETE FROM user_sessions WHERE sess->'user'->>'id' = $1 AND sid <> $2",
+      [actor.id, req.sessionID]
+    );
+    await client.query(
       "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.enabled','user',$3,'{}'::jsonb)",
       [actor.institutionId, actor.id, String(actor.id)]
     );
@@ -386,35 +396,50 @@ authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
 authRouter.post('/mfa/disable', requireAuth, async (req, res, next) => {
   const parsed = z.object({
     currentPassword: z.string().min(1).max(200),
-    code: z.string().min(6).max(32)
+    code: z.string().regex(/^\\d{6}$/)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'INVALID_MFA_DISABLE_INPUT' });
   const actor = req.session.user!;
+  const client = await pool.connect();
   try {
-    const result = await pool.query(
-      'SELECT password_hash, mfa_secret_encrypted, mfa_enabled FROM users WHERE id = $1 AND institution_id = $2',
+    await client.query('BEGIN');
+    const result = await client.query(
+      'SELECT password_hash, mfa_secret_encrypted, mfa_enabled FROM users WHERE id = $1 AND institution_id = $2 FOR UPDATE',
       [actor.id, actor.institutionId]
     );
-    if (!result.rowCount || !result.rows[0].mfa_enabled) return res.status(409).json({ error: 'MFA_NOT_ENABLED' });
+    if (!result.rowCount || !result.rows[0].mfa_enabled) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'MFA_NOT_ENABLED' });
+    }
     if (!(await bcrypt.compare(parsed.data.currentPassword, result.rows[0].password_hash))) {
+      await client.query('ROLLBACK');
       return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
     }
-    const valid = /^\d{6}$/.test(parsed.data.code)
-      ? verifyTotp(decryptMfaSecret(result.rows[0].mfa_secret_encrypted), parsed.data.code)
-      : false;
-    if (!valid) return res.status(400).json({ error: 'INVALID_MFA_CODE' });
-    await pool.query(
-      'UPDATE users SET mfa_enabled = FALSE, mfa_secret_encrypted = NULL, mfa_pending_secret_encrypted = NULL, mfa_enabled_at = NULL WHERE id = $1 AND institution_id = $2',
+    if (!verifyTotp(decryptMfaSecret(result.rows[0].mfa_secret_encrypted), parsed.data.code)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'INVALID_MFA_CODE' });
+    }
+    await client.query(
+      'UPDATE users SET mfa_enabled = FALSE, mfa_secret_encrypted = NULL, mfa_pending_secret_encrypted = NULL, mfa_enabled_at = NULL, updated_at = NOW() WHERE id = $1 AND institution_id = $2',
       [actor.id, actor.institutionId]
     );
-    await pool.query('DELETE FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2', [actor.id, actor.institutionId]);
-    await pool.query(
+    await client.query('DELETE FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2', [actor.id, actor.institutionId]);
+    await client.query(
+      "DELETE FROM user_sessions WHERE sess->'user'->>'id' = $1 AND sid <> $2",
+      [actor.id, req.sessionID]
+    );
+    await client.query(
       "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.disabled','user',$3,'{}'::jsonb)",
       [actor.institutionId, actor.id, String(actor.id)]
     );
-    res.json({ disabled: true });
-  } catch (error) { next(error); }
+    await client.query('COMMIT');
+    res.json({ disabled: true, otherSessionsRevoked: true });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally { client.release(); }
 });
+
 
 
 const sessionKeySchema = z.string().regex(/^[a-f0-9]{64}$/);
