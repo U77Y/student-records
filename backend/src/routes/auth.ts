@@ -64,8 +64,8 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
         for (const recovery of recoveryRows.rows) {
           if (await bcrypt.compare(suppliedCode, recovery.code_hash)) {
             const consumed = await pool.query(
-              'UPDATE user_mfa_recovery_codes SET used_at = NOW() WHERE id = $1 AND user_id = $2 AND used_at IS NULL',
-              [recovery.id, account.id]
+              'UPDATE user_mfa_recovery_codes SET used_at = NOW() WHERE id = $1 AND user_id = $2 AND institution_id = $3 AND used_at IS NULL',
+              [recovery.id, account.id, account.institution_id]
             );
             mfaValid = consumed.rowCount === 1;
             if (mfaValid) {
