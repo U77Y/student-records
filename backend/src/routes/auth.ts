@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { pool } from '../db';
 import { findUserSessionByKey, listActiveUserSessions } from '../session-management';
 import { requireAuth } from '../middleware/auth';
 import { archivePasswordHash, passwordWasRecentlyUsed } from '../password-history';
+import { decryptMfaSecret, encryptMfaSecret, generateTotpSecret, makeOtpAuthUri, verifyTotp } from '../mfa';
 
 export const authRouter = Router();
 
@@ -19,7 +21,8 @@ const loginLimiter = rateLimit({
 
 const loginSchema = z.object({
   username: z.string().trim().min(1).max(100),
-  password: z.string().min(1).max(200)
+  password: z.string().min(1).max(200),
+  mfaCode: z.string().trim().min(6).max(32).optional()
 });
 
 authRouter.post('/login', loginLimiter, async (req, res, next) => {
@@ -30,7 +33,8 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
     const username = parsed.data.username.toLowerCase();
     const result = await pool.query(
       `SELECT u.id, u.institution_id, u.username, u.full_name, u.password_hash,
-              u.status, u.is_active, u.must_change_password
+              u.status, u.is_active, u.must_change_password,
+              u.mfa_enabled, u.mfa_secret_encrypted
        FROM users u
        WHERE lower(u.username) = $1
        LIMIT 1`,
@@ -45,6 +49,37 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
 
     const passwordOk = await bcrypt.compare(parsed.data.password, account.password_hash);
     if (!passwordOk) return res.status(401).json({ error: 'INVALID_USERNAME_OR_PASSWORD' });
+
+    if (account.mfa_enabled) {
+      const suppliedCode = parsed.data.mfaCode || '';
+      if (!suppliedCode) return res.status(401).json({ error: 'MFA_REQUIRED' });
+      let mfaValid = false;
+      if (/^\\d{6}$/.test(suppliedCode) && account.mfa_secret_encrypted) {
+        mfaValid = verifyTotp(decryptMfaSecret(account.mfa_secret_encrypted), suppliedCode);
+      } else if (account.mfa_secret_encrypted && /^[A-Za-z0-9_-]{12,32}$/.test(suppliedCode)) {
+        const recoveryRows = await pool.query(
+          'SELECT id, code_hash FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2 AND used_at IS NULL ORDER BY id',
+          [account.id, account.institution_id]
+        );
+        for (const recovery of recoveryRows.rows) {
+          if (await bcrypt.compare(suppliedCode, recovery.code_hash)) {
+            const consumed = await pool.query(
+              'UPDATE user_mfa_recovery_codes SET used_at = NOW() WHERE id = $1 AND user_id = $2 AND used_at IS NULL',
+              [recovery.id, account.id]
+            );
+            mfaValid = consumed.rowCount === 1;
+            if (mfaValid) {
+              await pool.query(
+                "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.recovery_code_used','user',$2,'{}'::jsonb)",
+                [account.institution_id, account.id]
+              );
+            }
+            break;
+          }
+        }
+      }
+      if (!mfaValid) return res.status(401).json({ error: 'INVALID_MFA_CODE' });
+    }
 
     const access = await pool.query(
       `SELECT
@@ -192,6 +227,112 @@ authRouter.post('/change-password', requireAuth, async (req, res, next) => {
   } finally {
     client.release();
   }
+});
+
+
+
+const mfaCodeSchema = z.object({ code: z.string().regex(/^\\d{6}$/) });
+
+authRouter.post('/mfa/setup', requireAuth, async (req, res, next) => {
+  try {
+    const actor = req.session.user!;
+    const account = await pool.query(
+      'SELECT mfa_enabled FROM users WHERE id = $1 AND institution_id = $2',
+      [actor.id, actor.institutionId]
+    );
+    if (!account.rowCount) return res.status(404).json({ error: 'ACCOUNT_NOT_FOUND' });
+    if (account.rows[0].mfa_enabled) return res.status(409).json({ error: 'MFA_ALREADY_ENABLED' });
+    const secret = generateTotpSecret();
+    await pool.query(
+      'UPDATE users SET mfa_pending_secret_encrypted = $1 WHERE id = $2 AND institution_id = $3',
+      [encryptMfaSecret(secret), actor.id, actor.institutionId]
+    );
+    res.json({
+      secret,
+      otpauthUri: makeOtpAuthUri(secret, actor.username),
+      instructions: 'Add this account to an authenticator app, then confirm with its current six-digit code. The secret is shown once; store it securely.'
+    });
+  } catch (error) { next(error); }
+});
+
+authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
+  const parsed = mfaCodeSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_MFA_CODE' });
+  const actor = req.session.user!;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await client.query(
+      'SELECT mfa_pending_secret_encrypted, mfa_enabled FROM users WHERE id = $1 AND institution_id = $2 FOR UPDATE',
+      [actor.id, actor.institutionId]
+    );
+    if (!result.rowCount || !result.rows[0].mfa_pending_secret_encrypted) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'MFA_SETUP_NOT_STARTED' });
+    }
+    if (result.rows[0].mfa_enabled) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'MFA_ALREADY_ENABLED' });
+    }
+    const secret = decryptMfaSecret(result.rows[0].mfa_pending_secret_encrypted);
+    if (!verifyTotp(secret, parsed.data.code)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'INVALID_MFA_CODE' });
+    }
+    const recoveryCodes = Array.from({ length: 10 }, () => randomBytes(9).toString('base64url'));
+    await client.query(
+      'UPDATE users SET mfa_enabled = TRUE, mfa_secret_encrypted = mfa_pending_secret_encrypted, mfa_pending_secret_encrypted = NULL, mfa_enabled_at = NOW() WHERE id = $1 AND institution_id = $2',
+      [actor.id, actor.institutionId]
+    );
+    for (const code of recoveryCodes) {
+      await client.query(
+        'INSERT INTO user_mfa_recovery_codes (user_id, institution_id, code_hash) VALUES ($1,$2,$3)',
+        [actor.id, actor.institutionId, await bcrypt.hash(code, 12)]
+      );
+    }
+    await client.query(
+      "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.enabled','user',$2,'{}'::jsonb)",
+      [actor.institutionId, actor.id]
+    );
+    await client.query('COMMIT');
+    res.json({ enabled: true, recoveryCodes, warning: 'Save these recovery codes now. They are displayed once and cannot be retrieved again.' });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally { client.release(); }
+});
+
+authRouter.post('/mfa/disable', requireAuth, async (req, res, next) => {
+  const parsed = z.object({
+    currentPassword: z.string().min(1).max(200),
+    code: z.string().min(6).max(32)
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_MFA_DISABLE_INPUT' });
+  const actor = req.session.user!;
+  try {
+    const result = await pool.query(
+      'SELECT password_hash, mfa_secret_encrypted, mfa_enabled FROM users WHERE id = $1 AND institution_id = $2',
+      [actor.id, actor.institutionId]
+    );
+    if (!result.rowCount || !result.rows[0].mfa_enabled) return res.status(409).json({ error: 'MFA_NOT_ENABLED' });
+    if (!(await bcrypt.compare(parsed.data.currentPassword, result.rows[0].password_hash))) {
+      return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
+    }
+    const valid = /^\\d{6}$/.test(parsed.data.code)
+      ? verifyTotp(decryptMfaSecret(result.rows[0].mfa_secret_encrypted), parsed.data.code)
+      : false;
+    if (!valid) return res.status(400).json({ error: 'INVALID_MFA_CODE' });
+    await pool.query(
+      'UPDATE users SET mfa_enabled = FALSE, mfa_secret_encrypted = NULL, mfa_pending_secret_encrypted = NULL, mfa_enabled_at = NULL WHERE id = $1 AND institution_id = $2',
+      [actor.id, actor.institutionId]
+    );
+    await pool.query('DELETE FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2', [actor.id, actor.institutionId]);
+    await pool.query(
+      "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.disabled','user',$2,'{}'::jsonb)",
+      [actor.institutionId, actor.id]
+    );
+    res.json({ disabled: true });
+  } catch (error) { next(error); }
 });
 
 
