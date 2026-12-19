@@ -37,16 +37,32 @@ async function seed() {
     "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'hod', 'Head of Department') RETURNING id",
     [institution]
   )).rows[0].id;
+  const adminRole = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'admin', 'System Administrator') RETURNING id",
+    [institution]
+  )).rows[0].id;
+  const ownerRole = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'owner', 'Institution Owner') RETURNING id",
+    [institution]
+  )).rows[0].id;
 
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin')"
   );
-  assert.equal(grants.rows.length, 3, 'Finance permissions must exist after migrations');
+  assert.equal(grants.rows.length, 6, 'Finance and password reset permissions must exist after migrations');
   for (const grant of grants.rows) {
-    if (grant.code !== 'finance.payments.review') {
+    if (grant.code === 'finance.payments.read' || grant.code === 'finance.payments.create' || grant.code === 'password_reset.request') {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
     }
-    await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
+    if (grant.code !== 'password_reset.review_staff' && grant.code !== 'password_reset.review_admin') {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
+    }
+    if (['password_reset.request','password_reset.review_staff'].includes(grant.code)) {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRole, grant.id]);
+    }
+    if (['password_reset.request','password_reset.review_admin'].includes(grant.code)) {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ownerRole, grant.id]);
+    }
   }
 
   const hash = await bcrypt.hash(password, 4);
@@ -94,6 +110,8 @@ async function seed() {
     foreignPaymentId,
     staffId: await makeUser('finance.staff.test', 'Finance Staff Test', staffRole, finance),
     hodId: await makeUser('finance.hod.test', 'Finance HOD Test', hodRole, finance),
+    adminId: await makeUser('system.admin.test', 'System Admin Test', adminRole, finance),
+    ownerId: await makeUser('institution.owner.test', 'Institution Owner Test', ownerRole, finance),
     otherStaffId: await makeUser('ict.staff.test', 'ICT Staff Test', staffRole, ict),
     staffRoleId: staffRole
   };
@@ -114,10 +132,10 @@ async function request(path, { method = 'GET', cookie, body } = {}) {
   return { response, data };
 }
 
-async function login(username) {
+async function login(username, suppliedPassword = password) {
   const { response, data } = await request('/api/auth/login', {
     method: 'POST',
-    body: { username, password }
+    body: { username, password: suppliedPassword }
   });
   assert.equal(response.status, 200, `Login failed for ${username}: ${JSON.stringify(data)}`);
   const setCookie = response.headers.get('set-cookie');
@@ -484,6 +502,49 @@ try {
   assert.equal(decimalSummary.data.totals.pendingAmount, '0.30');
   assert.equal(decimalSummary.data.byMethod[0].totalSubmittedAmount, '0.30', 'Payment-method totals must preserve exact decimal values');
 
+
+  // Password reset: staff requests own reset; only Admin can approve it.
+  const staffReset = await request('/api/users/password-reset-requests', {
+    method: 'POST', cookie: staffCookie, body: { reason: 'I can no longer access my account' }
+  });
+  assert.equal(staffReset.response.status, 201);
+  const adminCookie = await login('system.admin.test');
+  const ownerCookie = await login('institution.owner.test');
+  const adminQueue = await request('/api/users/password-reset-requests', { cookie: adminCookie });
+  assert.equal(adminQueue.response.status, 200);
+  assert.ok(adminQueue.data.requests.some((item) => item.id === staffReset.data.request.id));
+  const ownerQueue = await request('/api/users/password-reset-requests', { cookie: ownerCookie });
+  assert.equal(ownerQueue.response.status, 200);
+  assert.ok(!ownerQueue.data.requests.some((item) => item.id === staffReset.data.request.id), 'Owner queue must not expose staff reset requests');
+  const resetPassword = 'New-Staff-Password-2026!';
+  const staffResetApproved = await request(`/api/users/password-reset-requests/${staffReset.data.request.id}/review`, {
+    method: 'POST', cookie: adminCookie, body: { decision: 'approve', newPassword: resetPassword }
+  });
+  assert.equal(staffResetApproved.response.status, 200);
+  assert.equal(staffResetApproved.data.status, 'approved');
+  const oldStaffSession = await request('/api/finance/payments', { cookie: staffCookie });
+  assert.equal(oldStaffSession.response.status, 401, 'Password reset must invalidate all existing sessions');
+  const newStaffCookie = await login('finance.staff.test', resetPassword);
+  const newStaffSession = await request('/api/auth/me', { cookie: newStaffCookie });
+  assert.equal(newStaffSession.response.status, 200, 'Reset password must allow a fresh login');
+
+  // Admin password reset is reserved to the Owner, not another Admin.
+  const adminReset = await request('/api/users/password-reset-requests', {
+    method: 'POST', cookie: adminCookie, body: { reason: 'Administrator password recovery' }
+  });
+  assert.equal(adminReset.response.status, 201);
+  const adminCannotReviewOwnLevel = await request(`/api/users/password-reset-requests/${adminReset.data.request.id}/review`, {
+    method: 'POST', cookie: adminCookie, body: { decision: 'approve', newPassword: 'New-Admin-Password-2026!' }
+  });
+  assert.equal(adminCannotReviewOwnLevel.response.status, 403, 'Admin must not approve administrator password resets');
+  const ownerApprovesAdmin = await request(`/api/users/password-reset-requests/${adminReset.data.request.id}/review`, {
+    method: 'POST', cookie: ownerCookie, body: { decision: 'approve', newPassword: 'New-Admin-Password-2026!' }
+  });
+  assert.equal(ownerApprovesAdmin.response.status, 200);
+  const adminOldSession = await request('/api/auth/me', { cookie: adminCookie });
+  assert.equal(adminOldSession.response.status, 401, 'Owner-approved admin reset must invalidate existing admin sessions');
+  await login('system.admin.test', 'New-Admin-Password-2026!');
+
   // Existing sessions must pick up permission revocations immediately.
   await pool.query(
     `DELETE FROM role_permissions
@@ -491,12 +552,12 @@ try {
        AND permission_id = (SELECT id FROM permissions WHERE code = 'finance.payments.read')`,
     [fixtures.staffRoleId]
   );
-  const revokedPermission = await request('/api/finance/payments', { cookie: staffCookie });
+  const revokedPermission = await request('/api/finance/payments', { cookie: newStaffCookie });
   assert.equal(revokedPermission.response.status, 403, 'Permission revocation must take effect for an existing session');
 
   // Account suspension must invalidate an already-authenticated session.
   await pool.query("UPDATE users SET status = 'suspended', is_active = FALSE WHERE id = $1", [fixtures.staffId]);
-  const suspendedSession = await request('/api/finance/payments', { cookie: staffCookie });
+  const suspendedSession = await request('/api/finance/payments', { cookie: newStaffCookie });
   assert.equal(suspendedSession.response.status, 401, 'Suspending an account must invalidate its existing session');
 
   console.log('Finance API integration tests: PASS');
