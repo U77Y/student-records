@@ -41,7 +41,9 @@ authRouter.post('/mfa/recovery-request', mfaRecoveryRequestLimiter, async (req, 
   try {
     const username = parsed.data.username.toLowerCase();
     const found = await pool.query(
-      `SELECT u.id, u.institution_id, u.password_hash, u.mfa_enabled, u.status, u.is_active
+      `SELECT u.id, u.institution_id, u.password_hash, u.mfa_enabled, u.status, u.is_active,
+              EXISTS (SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.institution_id = u.institution_id
+                      WHERE ur.user_id = u.id AND r.code IN ('admin', 'hod', 'staff')) AS recovery_role_supported
        FROM users u WHERE lower(u.username) = $1 LIMIT 1`,
       [username]
     );
@@ -49,7 +51,7 @@ authRouter.post('/mfa/recovery-request', mfaRecoveryRequestLimiter, async (req, 
     const passwordOk = account
       ? await bcrypt.compare(parsed.data.password, account.password_hash)
       : await bcrypt.compare(parsed.data.password, dummyPasswordHash);
-    if (account && passwordOk && account.mfa_enabled && account.status === 'active' && account.is_active) {
+    if (account && passwordOk && account.mfa_enabled && account.status === 'active' && account.is_active && account.recovery_role_supported) {
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
