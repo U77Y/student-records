@@ -542,7 +542,7 @@ usersRouter.get('/audit-logs', requireAuth, async (req, res, next) => {
          AND ($4::text IS NULL OR (
            a.action ILIKE '%' || $4 || '%'
            OR a.entity_type ILIKE '%' || $4 || '%'
-           OR a.entity_id ILIKE '%' || $4 || '%'
+           OR a.entity_id::text ILIKE '%' || $4 || '%'
            OR COALESCE(actor.username, '') ILIKE '%' || $4 || '%'
            OR COALESCE(actor.full_name, '') ILIKE '%' || $4 || '%'
            OR COALESCE(target.username, '') ILIKE '%' || $4 || '%'
