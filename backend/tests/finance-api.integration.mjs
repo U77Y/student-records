@@ -285,6 +285,7 @@ try {
   const newHireCookie = await login('newly.provisioned.staff', initialStaffPassword);
   const newHireMe = await request('/api/auth/me', { cookie: newHireCookie });
   assert.equal(newHireMe.response.status, 200);
+  const newHireOtherDeviceCookie = await login('newly.provisioned.staff', initialStaffPassword);
   assert.equal(newHireMe.data.user.mustChangePassword, true);
   const newHireBlocked = await request('/api/finance/payments', { cookie: newHireCookie });
   assert.equal(newHireBlocked.response.status, 403);
@@ -306,6 +307,8 @@ try {
   assert.equal(changedInitialPassword.response.status, 200);
   const newHireAccess = await request('/api/finance/payments', { cookie: newHireCookie });
   assert.equal(newHireAccess.response.status, 200, 'Changing initial password must unlock authorised modules');
+  const invalidatedOtherDevice = await request('/api/auth/me', { cookie: newHireOtherDeviceCookie });
+  assert.equal(invalidatedOtherDevice.response.status, 401, 'Changing a password must invalidate sessions on other devices');
   const newHireMeAfterChange = await request('/api/auth/me', { cookie: newHireCookie });
   assert.equal(newHireMeAfterChange.data.user.mustChangePassword, false);
   const oldInitialLogin = await request('/api/auth/login', { method: 'POST', body: { username: 'newly.provisioned.staff', password: initialStaffPassword } });
