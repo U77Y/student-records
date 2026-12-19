@@ -46,6 +46,7 @@ These documents collect institutional decisions before additional workflows are 
 - [Database Schema & Data Model discovery checklist](docs/NEMAHAI_DATABASE_SCHEMA_DATA_MODEL_DISCOVERY_CHECKLIST.md)
 - [API Architecture & Backend Service Design discovery checklist](docs/NEMAHAI_API_ARCHITECTURE_BACKEND_SERVICE_DISCOVERY_CHECKLIST.md)
 - [Security Architecture & Cybersecurity Threat Modelling discovery checklist](docs/NEMAHAI_SECURITY_ARCHITECTURE_THREAT_MODELLING_DISCOVERY_CHECKLIST.md)
+- [Privacy, Data Protection, Consent & Records Retention discovery checklist](docs/NEMAHAI_PRIVACY_DATA_PROTECTION_CONSENT_RECORDS_RETENTION_DISCOVERY_CHECKLIST.md)
 - [Department-based user management and RBAC baseline](docs/NEMAHAI_DEPARTMENT_USER_MANAGEMENT_RBAC.md)
 - [Backup and restore runbook draft](backend/docs/backup-and-restore.md)
 
