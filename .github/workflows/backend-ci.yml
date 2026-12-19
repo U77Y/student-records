@@ -71,7 +71,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Apply all database migrations
         run: |
-          for migration in migrations/001_initial_schema.sql migrations/002_account_provisioning.sql migrations/003_owner_dashboard.sql migrations/004_admin_dashboard.sql migrations/005_finance_payments.sql migrations/006_finance_tenant_integrity.sql migrations/007_audit_and_request_integrity.sql; do
+          for migration in migrations/001_initial_schema.sql migrations/002_account_provisioning.sql migrations/003_owner_dashboard.sql migrations/004_admin_dashboard.sql migrations/005_finance_payments.sql migrations/006_finance_tenant_integrity.sql migrations/007_audit_and_request_integrity.sql migrations/008_password_reset_workflow.sql; do
             echo "Applying $migration"
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
           done
@@ -121,7 +121,7 @@ jobs:
           node-version: 20
       - name: Apply database migrations
         run: |
-          for migration in migrations/001_initial_schema.sql migrations/002_account_provisioning.sql migrations/003_owner_dashboard.sql migrations/004_admin_dashboard.sql migrations/005_finance_payments.sql migrations/006_finance_tenant_integrity.sql migrations/007_audit_and_request_integrity.sql; do
+          for migration in migrations/001_initial_schema.sql migrations/002_account_provisioning.sql migrations/003_owner_dashboard.sql migrations/004_admin_dashboard.sql migrations/005_finance_payments.sql migrations/006_finance_tenant_integrity.sql migrations/007_audit_and_request_integrity.sql migrations/008_password_reset_workflow.sql; do
             echo "Applying $migration"
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
           done
