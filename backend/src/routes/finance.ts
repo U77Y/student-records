@@ -19,7 +19,8 @@ function addMoney(left: string, right: string): string {
 const paymentSchema = z.object({
   studentReference: z.string().trim().min(1).max(100),
   studentName: z.string().trim().min(2).max(180),
-  amount: z.number().finite().positive().max(999999999999),
+  amount: z.number().finite().positive().max(999999999999)
+    .refine((value) => /^\\d+(?:\\.\\d{1,2})?$/.test(String(value)), 'Amount must have no more than two decimal places'),
   paymentMethod: z.enum(['bank', 'mobile_money', 'cash', 'other']),
   paymentReference: z.string().trim().max(120).optional().nullable(),
   paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value),
