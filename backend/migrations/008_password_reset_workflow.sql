@@ -56,3 +56,23 @@ FROM roles r
 JOIN permissions p ON p.code = 'password_reset.review_admin'
 WHERE r.code = 'owner'
 ON CONFLICT DO NOTHING;
+
+-- Account lifecycle controls follow the same Owner/Admin authority boundary.
+INSERT INTO permissions (code, description) VALUES
+  ('accounts.status.manage_staff', 'Suspend or reactivate HOD and staff accounts'),
+  ('accounts.status.manage_admin', 'Suspend or reactivate administrator accounts')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM roles r
+JOIN permissions p ON p.code = 'accounts.status.manage_staff'
+WHERE r.code = 'admin'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM roles r
+JOIN permissions p ON p.code = 'accounts.status.manage_admin'
+WHERE r.code = 'owner'
+ON CONFLICT DO NOTHING;
