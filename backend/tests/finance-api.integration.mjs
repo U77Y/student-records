@@ -713,6 +713,8 @@ try {
     'Audit viewer must never expose another institution logs');
   const adminAudit = await request('/api/users/audit-logs?limit=100', { cookie: adminAfterReactivation });
   assert.equal(adminAudit.response.status, 200);
+  assert.ok(adminAudit.data.logs.some((item) => item.action === 'session.revoked' && item.details?.targetRole === 'staff'),
+    'Admin audit view must include staff session revocation events');
   assert.ok(adminAudit.data.logs.some((item) => item.action === 'password_reset.approved' && item.details?.targetRole === 'staff'),
     'Admin audit view must include staff password reset decisions');
   assert.ok(!adminAudit.data.logs.some((item) => item.details?.roleCode === 'admin' || item.details?.targetRole === 'admin'),
