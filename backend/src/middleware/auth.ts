@@ -7,6 +7,18 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     return res.status(401).json({ error: 'AUTHENTICATION_REQUIRED' });
   }
 
+  const now = Date.now();
+  const authenticatedAt = req.session.authenticatedAt;
+  const lastActivityAt = req.session.lastActivityAt;
+  const absoluteLifetimeMs = 12 * 60 * 60 * 1000;
+  const idleLifetimeMs = 30 * 60 * 1000;
+  if (!authenticatedAt || !lastActivityAt || now - authenticatedAt >= absoluteLifetimeMs || now - lastActivityAt >= idleLifetimeMs) {
+    req.session.destroy(() => undefined);
+    res.clearCookie(process.env.SESSION_COOKIE_NAME || 'nemahai.sid');
+    return res.status(401).json({ error: 'SESSION_EXPIRED' });
+  }
+  req.session.lastActivityAt = now;
+
   try {
     // Re-read account state and grants on every protected request. This makes
     // suspension, deactivation, and permission changes effective immediately,
