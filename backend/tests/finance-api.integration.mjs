@@ -620,14 +620,11 @@ try {
   });
   assert.equal(staffMfaConfirm.response.status, 200);
   const staffTotpCode = makeTotp(staffMfaSetup.data.secret, Date.now() + 30000);
-  const staffTotpLogin = await request('/api/auth/login', {
+  const staffTotpAttempts = await Promise.all([1, 2].map(() => request('/api/auth/login', {
     method: 'POST', body: { username: 'finance.staff.test', password: staffPermanentPassword, mfaCode: staffTotpCode }
-  });
-  assert.equal(staffTotpLogin.response.status, 200, 'A fresh TOTP step must allow login');
-  const staffTotpReplay = await request('/api/auth/login', {
-    method: 'POST', body: { username: 'finance.staff.test', password: staffPermanentPassword, mfaCode: staffTotpCode }
-  });
-  assert.equal(staffTotpReplay.response.status, 401, 'The same TOTP time-step must not be accepted twice');
+  })));
+  assert.deepEqual(staffTotpAttempts.map(result => result.response.status).sort(), [200, 401],
+    'Concurrent authentication attempts must consume one TOTP time-step only once');
   assert.equal((await request('/api/auth/me', { cookie: staffExtraMfaSession })).response.status, 401,
     'Enabling MFA must revoke other pre-existing sessions');
   const staffRecoveryRequest = await request('/api/auth/mfa/recovery-request', {
