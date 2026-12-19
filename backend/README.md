@@ -68,7 +68,7 @@ No default owner, admin, password or public account-registration endpoint is pro
 - Password changes invalidate other active sessions and create an audit event.
 - Users can inspect their own active sessions and revoke other sessions. The current session can only be ended with logout.
 - Owner can inspect/revoke Admin sessions; Admin can inspect/revoke HOD/Staff sessions. Session management keys are HMAC-derived and raw session IDs/cookies are never returned by the API. Revocations are audited.
-- Sessions are stored in PostgreSQL and use HttpOnly, SameSite=Lax cookies.
+- Sessions are stored in PostgreSQL and use HttpOnly, SameSite=Lax cookies. Idle sessions expire after 30 minutes; active sessions have a 12-hour absolute lifetime. Each account may have at most five active sessions; a new login evicts the oldest session when needed, and the eviction is audited.
 - Login is rate limited; Helmet headers and server-side permission middleware are enabled.
 - All tenant queries are scoped to the authenticated institution.
 - No role or department self-selection is accepted at login.
@@ -92,7 +92,7 @@ The institution owner can view administrator accounts, create administrator acco
 
 ## Not yet implemented
 
-This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, MFA, campus scoping and production deployment controls remain outstanding. Account provisioning, password recovery/rotation, account lifecycle, session management, audit viewing and the Finance payment register have automated CI coverage for syntax/typecheck/build, PostgreSQL migrations and API integration, tenant isolation, and Playwright browser workflows. Production deployment, operational monitoring, backup/restore drills and independent security review remain outstanding. The student and academic records remain browser-local prototype data; they are not backed by PostgreSQL. Authenticated Finance workspace users now use the PostgreSQL-backed payment register rather than the older local Finance prototype.
+This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, MFA, campus scoping and production deployment controls remain outstanding. Login security enforces 30-minute inactivity expiry, 12-hour absolute session lifetime and a five-session per-account limit. Account provisioning, password recovery/rotation, account lifecycle, session management, audit viewing and the Finance payment register have automated CI coverage for syntax/typecheck/build, PostgreSQL migrations and API integration, tenant isolation, and Playwright browser workflows. Production deployment, operational monitoring, backup/restore drills and independent security review remain outstanding. The student and academic records remain browser-local prototype data; they are not backed by PostgreSQL. Authenticated Finance workspace users now use the PostgreSQL-backed payment register rather than the older local Finance prototype.
 
 
 ## Finance & Accounting — payment register (phase 1)
