@@ -88,6 +88,9 @@ async function seed() {
   return {
     institution,
     finance,
+    foreignInstitution,
+    foreignFinance,
+    foreignUserId,
     foreignPaymentId,
     staffId: await makeUser('finance.staff.test', 'Finance Staff Test', staffRole, finance),
     hodId: await makeUser('finance.hod.test', 'Finance HOD Test', hodRole, finance),
@@ -134,6 +137,39 @@ async function waitForServer() {
 
 try {
   const fixtures = await seed();
+
+  // Database-level tenant integrity: a Finance payment cannot combine an
+  // institution with another institution's department or user.
+  await assert.rejects(
+    pool.query(
+      `INSERT INTO finance_payments
+        (institution_id, department_id, student_reference, student_name, amount, currency, payment_method, payment_date, submitted_by)
+       VALUES ($1,$2,'CROSS-TENANT-DEPT','Cross Tenant Department',1000,'TZS','cash','2026-12-18',$3)`,
+      [fixtures.institution, fixtures.foreignFinance, fixtures.staffId]
+    ),
+    (error) => error.code === '23503',
+    'Finance payment must reject a department owned by another institution'
+  );
+  await assert.rejects(
+    pool.query(
+      `INSERT INTO finance_payments
+        (institution_id, department_id, student_reference, student_name, amount, currency, payment_method, payment_date, submitted_by)
+       VALUES ($1,$2,'CROSS-TENANT-USER','Cross Tenant User',1000,'TZS','cash','2026-12-18',$3)`,
+      [fixtures.institution, fixtures.finance, fixtures.foreignUserId]
+    ),
+    (error) => error.code === '23503',
+    'Finance payment must reject a submitter owned by another institution'
+  );
+  await assert.rejects(
+    pool.query(
+      `INSERT INTO finance_payment_events (institution_id, payment_id, actor_user_id, event_type, details)
+       VALUES ($1,$2,$3,'submitted','{}'::jsonb)`,
+      [fixtures.institution, fixtures.foreignPaymentId, fixtures.staffId]
+    ),
+    (error) => error.code === '23503',
+    'Finance payment event must reject a payment owned by another institution'
+  );
+
   server = spawn(process.execPath, ['dist/src/server.js'], {
     cwd: process.cwd(),
     env: {
