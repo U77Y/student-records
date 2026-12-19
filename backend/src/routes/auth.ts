@@ -54,7 +54,7 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
       const suppliedCode = parsed.data.mfaCode || '';
       if (!suppliedCode) return res.status(401).json({ error: 'MFA_REQUIRED' });
       let mfaValid = false;
-      if (/^\\d{6}$/.test(suppliedCode) && account.mfa_secret_encrypted) {
+      if (/^\d{6}$/.test(suppliedCode) && account.mfa_secret_encrypted) {
         mfaValid = verifyTotp(decryptMfaSecret(account.mfa_secret_encrypted), suppliedCode);
       } else if (account.mfa_secret_encrypted && /^[A-Za-z0-9_-]{12,32}$/.test(suppliedCode)) {
         const recoveryRows = await pool.query(
@@ -231,7 +231,7 @@ authRouter.post('/change-password', requireAuth, async (req, res, next) => {
 
 
 
-const mfaCodeSchema = z.object({ code: z.string().regex(/^\\d{6}$/) });
+const mfaCodeSchema = z.object({ code: z.string().regex(/^\d{6}$/) });
 
 authRouter.post('/mfa/setup', requireAuth, async (req, res, next) => {
   const parsed = z.object({ currentPassword: z.string().min(1).max(200) }).safeParse(req.body);
@@ -323,7 +323,7 @@ authRouter.post('/mfa/disable', requireAuth, async (req, res, next) => {
     if (!(await bcrypt.compare(parsed.data.currentPassword, result.rows[0].password_hash))) {
       return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
     }
-    const valid = /^\\d{6}$/.test(parsed.data.code)
+    const valid = /^\d{6}$/.test(parsed.data.code)
       ? verifyTotp(decryptMfaSecret(result.rows[0].mfa_secret_encrypted), parsed.data.code)
       : false;
     if (!valid) return res.status(400).json({ error: 'INVALID_MFA_CODE' });
