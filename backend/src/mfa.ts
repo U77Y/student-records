@@ -64,14 +64,20 @@ export function makeTotp(secret: string, timestamp = Date.now()): string {
   return String(binary % 1_000_000).padStart(6, '0');
 }
 
-export function verifyTotp(secret: string, code: string, timestamp = Date.now()): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
+export function matchingTotpStep(secret: string, code: string, timestamp = Date.now()): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   const candidate = Buffer.from(code);
-  for (const drift of [-30000, 0, 30000]) {
-    const expected = Buffer.from(makeTotp(secret, timestamp + drift));
-    if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) return true;
+  const currentStep = Math.floor(timestamp / 30000);
+  for (const drift of [-1, 0, 1]) {
+    const step = currentStep + drift;
+    const expected = Buffer.from(makeTotp(secret, step * 30000));
+    if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) return step;
   }
-  return false;
+  return null;
+}
+
+export function verifyTotp(secret: string, code: string, timestamp = Date.now()): boolean {
+  return matchingTotpStep(secret, code, timestamp) !== null;
 }
 
 export function makeOtpAuthUri(secret: string, username: string, issuer = 'NEMAHAI CMIS'): string {
