@@ -5,10 +5,22 @@ import { requireAuth, requirePermission } from '../middleware/auth';
 
 export const financeRouter = Router();
 
+// NUMERIC(14,2) values stay as decimal strings throughout aggregation.
+function addMoney(left: string, right: string): string {
+  const toCents = (value: string): bigint => {
+    const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value);
+    if (!match) throw new Error('Invalid TZS decimal amount');
+    return BigInt(match[1]) * 100n + BigInt((match[2] ?? '').padEnd(2, '0'));
+  };
+  const cents = toCents(left) + toCents(right);
+  return String(cents / 100n) + '.' + String(cents % 100n).padStart(2, '0');
+}
+
 const paymentSchema = z.object({
   studentReference: z.string().trim().min(1).max(100),
   studentName: z.string().trim().min(2).max(180),
-  amount: z.number().finite().positive().max(999999999999),
+  amount: z.number().finite().positive().max(999999999999)
+    .refine((value) => /^\d+(?:\.\d{1,2})?$/.test(String(value)), 'Amount must have no more than two decimal places'),
   paymentMethod: z.enum(['bank', 'mobile_money', 'cash', 'other']),
   paymentReference: z.string().trim().max(120).optional().nullable(),
   paymentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value),
@@ -50,9 +62,103 @@ const paymentSelect = `
          p.reviewed_at, submitter.full_name AS submitted_by_name,
          reviewer.full_name AS reviewed_by_name
   FROM finance_payments p
-  JOIN users submitter ON submitter.id = p.submitted_by
-  LEFT JOIN users reviewer ON reviewer.id = p.reviewed_by
+  JOIN users submitter ON submitter.id = p.submitted_by AND submitter.institution_id = p.institution_id
+  LEFT JOIN users reviewer ON reviewer.id = p.reviewed_by AND reviewer.institution_id = p.institution_id
 `;
+
+financeRouter.get('/summary', requireAuth, requirePermission('finance.payments.read'), async (req, res, next) => {
+  try {
+    const actor = req.session.user!;
+    const departmentIds = await requireFinanceDepartment(req, res);
+    if (!departmentIds) return;
+    const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : undefined;
+    const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
+    const paymentMethod = typeof req.query.method === 'string' ? req.query.method : undefined;
+    const validDate = (value: string | undefined) => value === undefined ||
+      (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) &&
+       new Date(value).toISOString().slice(0, 10) === value);
+    if (!validDate(dateFrom) || !validDate(dateTo) || (dateFrom && dateTo && dateFrom > dateTo)) {
+      return res.status(400).json({ error: 'INVALID_PAYMENT_DATE_RANGE' });
+    }
+    if (paymentMethod && !['bank', 'mobile_money', 'cash', 'other'].includes(paymentMethod)) {
+      return res.status(400).json({ error: 'INVALID_PAYMENT_METHOD_FILTER' });
+    }
+    const result = await pool.query(
+      `SELECT p.payment_method, p.status, COUNT(*)::int AS record_count,
+              COALESCE(SUM(p.amount), 0)::text AS amount
+       FROM finance_payments p
+       WHERE p.institution_id = $1 AND p.department_id = ANY($2::uuid[])
+         AND ($3::date IS NULL OR p.payment_date >= $3::date)
+         AND ($4::date IS NULL OR p.payment_date <= $4::date)
+         AND ($5::text IS NULL OR p.payment_method = $5)
+       GROUP BY p.payment_method, p.status
+       ORDER BY p.payment_method, p.status`,
+      [actor.institutionId, departmentIds, dateFrom ?? null, dateTo ?? null, paymentMethod ?? null]
+    );
+    const totals = {
+      recordCount: 0, verifiedCount: 0, pendingCount: 0, rejectedCount: 0,
+      totalSubmittedAmount: '0', verifiedAmount: '0', pendingAmount: '0', rejectedAmount: '0'
+    };
+    const methods = new Map<string, { paymentMethod: string; recordCount: number; verifiedCount: number; pendingCount: number; rejectedCount: number; totalSubmittedAmount: string; verifiedAmount: string; pendingAmount: string; rejectedAmount: string }>();
+    for (const row of result.rows) {
+      const count = Number(row.record_count);
+      const amount = String(row.amount);
+      totals.recordCount += count;
+      totals.totalSubmittedAmount = addMoney(totals.totalSubmittedAmount, amount);
+      if (row.status === 'verified') {
+        totals.verifiedCount += count;
+        totals.verifiedAmount = addMoney(totals.verifiedAmount, amount);
+      } else if (row.status === 'pending') {
+        totals.pendingCount += count;
+        totals.pendingAmount = addMoney(totals.pendingAmount, amount);
+      } else if (row.status === 'rejected') {
+        totals.rejectedCount += count;
+        totals.rejectedAmount = addMoney(totals.rejectedAmount, amount);
+      }
+      let method = methods.get(row.payment_method);
+      if (!method) {
+        method = { paymentMethod: row.payment_method, recordCount: 0, verifiedCount: 0, pendingCount: 0, rejectedCount: 0, totalSubmittedAmount: '0.00', verifiedAmount: '0.00', pendingAmount: '0.00', rejectedAmount: '0.00' };
+        methods.set(row.payment_method, method);
+      }
+      method.recordCount += count;
+      method.totalSubmittedAmount = addMoney(method.totalSubmittedAmount, amount);
+      if (row.status === 'verified') { method.verifiedCount += count; method.verifiedAmount = addMoney(method.verifiedAmount, amount); }
+      else if (row.status === 'pending') { method.pendingCount += count; method.pendingAmount = addMoney(method.pendingAmount, amount); }
+      else if (row.status === 'rejected') { method.rejectedCount += count; method.rejectedAmount = addMoney(method.rejectedAmount, amount); }
+    }
+    const monthlyResult = await pool.query(
+      `SELECT to_char(date_trunc('month', p.payment_date), 'YYYY-MM') AS month,
+              COUNT(*)::int AS record_count,
+              COUNT(*) FILTER (WHERE p.status = 'verified')::int AS verified_count,
+              COUNT(*) FILTER (WHERE p.status = 'pending')::int AS pending_count,
+              COUNT(*) FILTER (WHERE p.status = 'rejected')::int AS rejected_count,
+              COALESCE(SUM(p.amount), 0)::text AS total_submitted_amount,
+              COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'verified'), 0)::text AS verified_amount,
+              COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'pending'), 0)::text AS pending_amount,
+              COALESCE(SUM(p.amount) FILTER (WHERE p.status = 'rejected'), 0)::text AS rejected_amount
+       FROM finance_payments p
+       WHERE p.institution_id = $1 AND p.department_id = ANY($2::uuid[])
+         AND ($3::date IS NULL OR p.payment_date >= $3::date)
+         AND ($4::date IS NULL OR p.payment_date <= $4::date)
+         AND ($5::text IS NULL OR p.payment_method = $5)
+       GROUP BY date_trunc('month', p.payment_date)
+       ORDER BY date_trunc('month', p.payment_date) ASC`,
+      [actor.institutionId, departmentIds, dateFrom ?? null, dateTo ?? null, paymentMethod ?? null]
+    );
+    const monthly = monthlyResult.rows.map((row) => ({
+      month: row.month,
+      recordCount: row.record_count,
+      verifiedCount: row.verified_count,
+      pendingCount: row.pending_count,
+      rejectedCount: row.rejected_count,
+      totalSubmittedAmount: row.total_submitted_amount,
+      verifiedAmount: row.verified_amount,
+      pendingAmount: row.pending_amount,
+      rejectedAmount: row.rejected_amount
+    }));
+    res.json({ currency: 'TZS', filters: { dateFrom: dateFrom ?? null, dateTo: dateTo ?? null, method: paymentMethod ?? null }, totals, byMethod: Array.from(methods.values()), monthly });
+  } catch (error) { next(error); }
+});
 
 financeRouter.get('/payments', requireAuth, requirePermission('finance.payments.read'), async (req, res, next) => {
   try {
@@ -63,14 +169,55 @@ financeRouter.get('/payments', requireAuth, requirePermission('finance.payments.
     if (status && !['pending', 'verified', 'rejected'].includes(status)) {
       return res.status(400).json({ error: 'INVALID_PAYMENT_STATUS_FILTER' });
     }
-    const result = await pool.query(
-      paymentSelect + `
+    const search = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+    const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : undefined;
+    const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : undefined;
+    const paymentMethod = typeof req.query.method === 'string' ? req.query.method : undefined;
+    if (paymentMethod && !['bank', 'mobile_money', 'cash', 'other'].includes(paymentMethod)) {
+      return res.status(400).json({ error: 'INVALID_PAYMENT_METHOD_FILTER' });
+    }
+    const validDate = (value: string | undefined) => value === undefined || (/^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value);
+    if (!validDate(dateFrom) || !validDate(dateTo) || (dateFrom && dateTo && dateFrom > dateTo)) {
+      return res.status(400).json({ error: 'INVALID_PAYMENT_DATE_RANGE' });
+    }
+    const parsedLimit = req.query.limit === undefined ? 50 : Number(req.query.limit);
+    const parsedOffset = req.query.offset === undefined ? 0 : Number(req.query.offset);
+    if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100 ||
+        !Number.isInteger(parsedOffset) || parsedOffset < 0 || parsedOffset > 10000000) {
+      return res.status(400).json({ error: 'INVALID_PAGINATION' });
+    }
+    const params = [actor.institutionId, departmentIds, status ?? null, search ? `%${search}%` : null, dateFrom ?? null, dateTo ?? null, paymentMethod ?? null];
+    const where = `
        WHERE p.institution_id = $1 AND p.department_id = ANY($2::uuid[])
          AND ($3::text IS NULL OR p.status = $3)
-       ORDER BY p.created_at DESC LIMIT 250`,
-      [actor.institutionId, departmentIds, status ?? null]
-    );
-    res.json({ payments: result.rows });
+         AND ($4::text IS NULL OR p.student_reference ILIKE $4 OR p.student_name ILIKE $4
+              OR COALESCE(p.payment_reference, '') ILIKE $4 OR p.id::text ILIKE $4
+              OR submitter.full_name ILIKE $4)
+         AND ($5::date IS NULL OR p.payment_date >= $5::date)
+         AND ($6::date IS NULL OR p.payment_date <= $6::date)
+         AND ($7::text IS NULL OR p.payment_method = $7)`;
+    const [result, count, stats] = await Promise.all([
+      pool.query(paymentSelect + where + ` ORDER BY p.created_at DESC, p.id DESC LIMIT $8 OFFSET $9`,
+        [...params, parsedLimit, parsedOffset]),
+      pool.query(`SELECT COUNT(*)::int AS total
+        FROM finance_payments p JOIN users submitter ON submitter.id = p.submitted_by AND submitter.institution_id = p.institution_id` + where, params),
+      pool.query(`SELECT COUNT(*)::int AS total,
+          COUNT(*) FILTER (WHERE p.status = 'pending')::int AS pending,
+          COUNT(*) FILTER (WHERE p.status = 'verified')::int AS verified,
+          COUNT(*) FILTER (WHERE p.status = 'rejected')::int AS rejected
+        FROM finance_payments p
+        WHERE p.institution_id = $1 AND p.department_id = ANY($2::uuid[])`,
+        [actor.institutionId, departmentIds])
+    ]);
+    const total = count.rows[0].total;
+    res.json({
+      payments: result.rows,
+      total,
+      limit: parsedLimit,
+      offset: parsedOffset,
+      hasMore: parsedOffset + result.rows.length < total,
+      stats: stats.rows[0]
+    });
   } catch (error) { next(error); }
 });
 
