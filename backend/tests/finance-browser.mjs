@@ -43,13 +43,21 @@ async function seedUsers() {
     "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'hod', 'Head of Department') RETURNING id",
     [institutionId]
   )).rows[0].id;
+  const adminRoleId = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'admin', 'System Administrator') RETURNING id",
+    [institutionId]
+  )).rows[0].id;
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','mfa.reset.review_staff')"
   );
-  assert.equal(grants.rows.length, 3, 'Finance permissions must exist after migrations');
+  assert.equal(grants.rows.length, 4, 'Finance and MFA recovery permissions must exist after migrations');
   for (const grant of grants.rows) {
-    await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRoleId, grant.id]);
-    await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
+    if (grant.code.startsWith('finance.')) {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRoleId, grant.id]);
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
+    } else {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRoleId, grant.id]);
+    }
   }
   const passwordHash = await bcrypt.hash(password, 4);
   async function makeUser(username, roleId, mustChangePassword = false) {
@@ -63,6 +71,7 @@ async function seedUsers() {
   await makeUser('finance.browser.staff', staffRoleId);
   await makeUser('finance.browser.hod', hodRoleId);
   await makeUser('finance.browser.newhire', staffRoleId, true);
+  await makeUser('system.admin.browser', adminRoleId);
 }
 
 async function waitFor(url) {
@@ -257,7 +266,35 @@ try {
   await staffPage.locator('#loginMfaCode').fill(makeTotp(mfaSecret));
   await staffPage.locator('#enterBtn').click();
   await staffPage.locator('#rolePill').filter({ hasText: 'STAFF' }).waitFor();
+  await staffPage.locator('#logoutBtn').click();
+  await staffPage.locator('#mfaRecoveryBtn').click();
+  await staffPage.locator('.modal input[name="username"]').fill('finance.browser.staff');
+  await staffPage.locator('.modal input[name="password"]').fill(password);
+  await staffPage.locator('.modal textarea[name="reason"]').fill('Lost authenticator and all recovery codes');
+  await staffPage.locator('.modal form button').click();
+  await staffPage.locator('.modal').waitFor({ state: 'detached' });
   await staffContext.close();
+
+  const adminContext = await browser.newContext();
+  const adminPage = await adminContext.newPage();
+  await adminPage.route('**/api/**', async route => {
+    const request = route.request();
+    const parsed = new URL(request.url());
+    const response = await route.fetch({ url: apiOrigin + parsed.pathname + parsed.search });
+    await route.fulfill({ response });
+  });
+  await adminPage.goto(webOrigin);
+  await adminPage.locator('#loginUsername').fill('system.admin.browser');
+  await adminPage.locator('#loginPassword').fill(password);
+  await adminPage.locator('#enterBtn').click();
+  await adminPage.locator('#rolePill').filter({ hasText: 'ADMIN' }).waitFor();
+  await adminPage.locator('#mfaQueueBtn').waitFor({ state: 'visible' });
+  await adminPage.locator('#mfaQueueBtn').click();
+  await adminPage.locator('.modal').filter({ hasText: 'finance.browser.staff' }).waitFor();
+  adminPage.on('dialog', dialog => dialog.accept());
+  await adminPage.locator('[data-mfa-approve]').click();
+  await adminPage.locator('#toastRoot').filter({ hasText: 'approved' }).waitFor();
+  await adminContext.close();
 
   const hodContext = await browser.newContext();
   const hodPage = await hodContext.newPage();
