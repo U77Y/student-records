@@ -101,6 +101,13 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_mfa_recovery_codes_user_tenant_fk') THEN
     RAISE EXCEPTION 'MFA recovery code tenant ownership constraint was not created';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'users'
+      AND column_name = 'mfa_pending_secret_created_at'
+  ) THEN
+    RAISE EXCEPTION 'MFA pending enrollment expiry column was not created';
+  END IF;
   IF to_regclass('public.mfa_reset_requests') IS NULL THEN
     RAISE EXCEPTION 'MFA reset request table was not created';
   END IF;
