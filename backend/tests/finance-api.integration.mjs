@@ -74,8 +74,8 @@ async function seed() {
       "INSERT INTO users (institution_id, username, full_name, password_hash, status, is_active) VALUES ($1,$2,$3,$4,'active',TRUE) RETURNING id",
       [institution, username, fullName, hash]
     )).rows[0].id;
-    await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1,$2)', [userId, roleId]);
-    await pool.query('INSERT INTO user_departments (user_id, department_id) VALUES ($1,$2)', [userId, departmentId]);
+    await pool.query('INSERT INTO user_roles (user_id, role_id, institution_id) VALUES ($1,$2,$3)', [userId, roleId, institution]);
+    await pool.query('INSERT INTO user_departments (user_id, department_id, institution_id) VALUES ($1,$2,$3)', [userId, departmentId, institution]);
     return userId;
   }
 
@@ -94,8 +94,8 @@ async function seed() {
     "INSERT INTO users (institution_id, username, full_name, password_hash, status, is_active) VALUES ($1,'other.college.finance','Other College Finance Staff',$2,'active',TRUE) RETURNING id",
     [foreignInstitution, hash]
   )).rows[0].id;
-  await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1,$2)', [foreignUserId, foreignStaffRole]);
-  await pool.query('INSERT INTO user_departments (user_id, department_id) VALUES ($1,$2)', [foreignUserId, foreignFinance]);
+  await pool.query('INSERT INTO user_roles (user_id, role_id, institution_id) VALUES ($1,$2,$3)', [foreignUserId, foreignStaffRole, foreignInstitution]);
+  await pool.query('INSERT INTO user_departments (user_id, department_id, institution_id) VALUES ($1,$2,$3)', [foreignUserId, foreignFinance, foreignInstitution]);
   const foreignPaymentId = (await pool.query(
     `INSERT INTO finance_payments
       (institution_id, department_id, student_reference, student_name, amount, currency, payment_method, payment_reference, payment_date, submitted_by)
@@ -249,22 +249,22 @@ try {
 
   // Identity and organization relationships must never cross institution boundaries.
   await assert.rejects(
-    pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1,$2)', [fixtures.staffId, (await pool.query("SELECT id FROM roles WHERE institution_id = $1 AND code = 'staff'", [fixtures.foreignInstitution])).rows[0].id]),
+    pool.query('INSERT INTO user_roles (user_id, role_id, institution_id) VALUES ($1,$2,$3)', [fixtures.staffId, (await pool.query("SELECT id FROM roles WHERE institution_id = $1 AND code = 'staff'", [fixtures.foreignInstitution])).rows[0].id, fixtures.institution]),
     (error) => error.code === '23503',
     'User role assignment must reject a role owned by another institution'
   );
   await assert.rejects(
-    pool.query('INSERT INTO user_departments (user_id, department_id) VALUES ($1,$2)', [fixtures.staffId, fixtures.foreignFinance]),
+    pool.query('INSERT INTO user_departments (user_id, department_id, institution_id) VALUES ($1,$2,$3)', [fixtures.staffId, fixtures.foreignFinance, fixtures.institution]),
     (error) => error.code === '23503',
     'User department assignment must reject a department owned by another institution'
   );
   await assert.rejects(
-    pool.query('INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1,$2,$3)', [fixtures.staffId, fixtures.hodRoleId, fixtures.foreignUserId]),
+    pool.query('INSERT INTO user_roles (user_id, role_id, institution_id, assigned_by) VALUES ($1,$2,$3,$4)', [fixtures.staffId, fixtures.hodRoleId, fixtures.institution, fixtures.foreignUserId]),
     (error) => error.code === '23503',
     'Role assignment must reject an assigner from another institution'
   );
   await assert.rejects(
-    pool.query('INSERT INTO user_departments (user_id, department_id, assigned_by) VALUES ($1,$2,$3)', [fixtures.staffId, fixtures.ictDepartmentId, fixtures.foreignUserId]),
+    pool.query('INSERT INTO user_departments (user_id, department_id, institution_id, assigned_by) VALUES ($1,$2,$3,$4)', [fixtures.staffId, fixtures.ictDepartmentId, fixtures.institution, fixtures.foreignUserId]),
     (error) => error.code === '23503',
     'Department assignment must reject an assigner from another institution'
   );
