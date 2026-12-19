@@ -773,6 +773,23 @@ try {
   assert.equal((await request('/api/auth/me', { cookie: absoluteCookie })).response.status, 401,
     'A session older than 12 hours must expire even when recently active');
 
+  // Parallel login requests must still obey the account-wide session cap.
+  const concurrentCookies = await Promise.all(
+    Array.from({ length: 8 }, () => login('ict.staff.test'))
+  );
+  const concurrentChecks = await Promise.all(
+    concurrentCookies.map((cookie) => request('/api/auth/me', { cookie }))
+  );
+  assert.equal(
+    concurrentChecks.filter((result) => result.response.status === 200).length,
+    5,
+    'Concurrent logins must leave exactly five usable sessions'
+  );
+  const concurrentSessionList = await request('/api/auth/sessions', { cookie: concurrentCookies[7] });
+  assert.equal(concurrentSessionList.response.status, 200);
+  assert.equal(concurrentSessionList.data.total, 5,
+    'Concurrent login transactions must not exceed the five-session limit');
+
   console.log('Finance API integration tests: PASS');
   console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
 } finally {
