@@ -636,7 +636,8 @@ try {
   assert.equal(adminRevokesStaffSession.response.status, 200);
   const staffSessionsAfterAdminRevoke = await request('/api/users/' + createdStaff.data.user.id + '/sessions', { cookie: refreshedAdminCookie });
   assert.equal(staffSessionsAfterAdminRevoke.data.total, adminStaffSessions.data.total - 1);
-  const staffCannotManageAnotherAccount = await request('/api/users/' + fixtures.staffId + '/sessions', { cookie: newHireCookie });
+  const newHirePermissionCheckCookie = await login('newly.provisioned.staff', 'Permanent-Staff-Password-2026!');
+  const staffCannotManageAnotherAccount = await request('/api/users/' + fixtures.staffId + '/sessions', { cookie: newHirePermissionCheckCookie });
   assert.equal(staffCannotManageAnotherAccount.response.status, 403);
   const adminCannotManageAdminSessions = await request('/api/users/' + fixtures.adminId + '/sessions', { cookie: refreshedAdminCookie });
   assert.equal(adminCannotManageAdminSessions.response.status, 403);
@@ -659,17 +660,19 @@ try {
   const ownerCannotRevokeOwnCurrent = await request('/api/auth/sessions/' + ownerOwnSessions.data.sessions.find((item) => item.isCurrent).sessionKey, { method: 'DELETE', cookie: ownerCookie });
   assert.equal(ownerCannotRevokeOwnCurrent.response.status, 409, 'Current session must be closed through logout, not remote revocation');
 
+  const adminLifecycleCookie = await login('system.admin.test', adminPermanentPassword);
+
   // Account lifecycle is role-scoped and audited: Admin manages HOD/Staff; Owner manages Admin.
   const otherStaffCookie = await login('ict.staff.test');
   const adminSuspendsStaff = await request(`/api/users/${fixtures.otherStaffId}/status`, {
-    method: 'PATCH', cookie: refreshedAdminCookie, body: { status: 'suspended' }
+    method: 'PATCH', cookie: adminLifecycleCookie, body: { status: 'suspended' }
   });
   assert.equal(adminSuspendsStaff.response.status, 200);
   assert.equal(adminSuspendsStaff.data.user.status, 'suspended');
   const suspendedStaffSession = await request('/api/auth/me', { cookie: otherStaffCookie });
   assert.equal(suspendedStaffSession.response.status, 401, 'Suspension must invalidate existing staff sessions');
   const adminReactivatesStaff = await request(`/api/users/${fixtures.otherStaffId}/status`, {
-    method: 'PATCH', cookie: refreshedAdminCookie, body: { status: 'active' }
+    method: 'PATCH', cookie: adminLifecycleCookie, body: { status: 'active' }
   });
   assert.equal(adminReactivatesStaff.response.status, 200);
   assert.equal(adminReactivatesStaff.data.user.status, 'active');
@@ -677,7 +680,7 @@ try {
   assert.equal((await request('/api/auth/me', { cookie: reactivatedStaffCookie })).response.status, 200);
 
   const adminCannotSuspendAdmin = await request(`/api/users/${fixtures.adminId}/status`, {
-    method: 'PATCH', cookie: refreshedAdminCookie, body: { status: 'suspended' }
+    method: 'PATCH', cookie: adminLifecycleCookie, body: { status: 'suspended' }
   });
   assert.equal(adminCannotSuspendAdmin.response.status, 403, 'Admin cannot suspend another Admin');
   const ownerSuspendsAdmin = await request(`/api/users/${fixtures.adminId}/status`, {
