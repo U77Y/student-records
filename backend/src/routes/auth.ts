@@ -28,7 +28,7 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
     const username = parsed.data.username.toLowerCase();
     const result = await pool.query(
       `SELECT u.id, u.institution_id, u.username, u.full_name, u.password_hash,
-              u.status, u.is_active
+              u.status, u.is_active, u.must_change_password
        FROM users u
        WHERE lower(u.username) = $1
        LIMIT 1`,
@@ -73,7 +73,8 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
       fullName: account.full_name,
       roleCodes: grants.role_codes,
       departmentIds: grants.department_ids,
-      permissions: grants.permissions
+      permissions: grants.permissions,
+      mustChangePassword: account.must_change_password
     };
 
     await new Promise<void>((resolve, reject) => {
@@ -83,6 +84,64 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
     res.json({ user: req.session.user });
   } catch (error) {
     next(error);
+  }
+});
+
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(200),
+  newPassword: z.string().min(14).max(200)
+}).refine((value) => value.currentPassword !== value.newPassword, {
+  message: 'NEW_PASSWORD_MUST_DIFFER',
+  path: ['newPassword']
+});
+
+authRouter.post('/change-password', requireAuth, async (req, res, next) => {
+  const parsed = changePasswordSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_PASSWORD_CHANGE' });
+  const actor = req.session.user!;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      "SELECT password_hash, must_change_password FROM users WHERE id = $1 AND institution_id = $2 AND status = 'active' AND is_active = TRUE FOR UPDATE",
+      [actor.id, actor.institutionId]
+    );
+    if (!found.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(401).json({ error: 'ACCOUNT_INACTIVE' });
+    }
+    const account = found.rows[0];
+    const currentOk = await bcrypt.compare(parsed.data.currentPassword, account.password_hash);
+    if (!currentOk) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
+    }
+    const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+    await client.query(
+      'UPDATE users SET password_hash = $1, must_change_password = FALSE, password_changed_at = NOW(), updated_at = NOW() WHERE id = $2 AND institution_id = $3',
+      [passwordHash, actor.id, actor.institutionId]
+    );
+    await client.query(
+      "DELETE FROM user_sessions WHERE sess->'user'->>'id' = $1 AND sid <> $2",
+      [actor.id, req.sessionID]
+    );
+    await client.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1, $2, 'password.changed', 'user', $2, $3::jsonb)`,
+      [actor.institutionId, actor.id, JSON.stringify({ forced: account.must_change_password })]
+    );
+    await client.query('COMMIT');
+    req.session.user.mustChangePassword = false;
+    await new Promise<void>((resolve, reject) => {
+      req.session.save((error) => error ? reject(error) : resolve());
+    });
+    res.json({ changed: true, mustChangePassword: false });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
   }
 });
 
