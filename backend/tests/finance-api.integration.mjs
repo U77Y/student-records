@@ -1001,9 +1001,6 @@ try {
     method: 'POST', body: { username: 'institution.owner.test', password: password, mfaCode: mfaConfirm.data.recoveryCodes[0] }
   });
   assert.equal(reusedRecoveryLogin.response.status, 401, 'A recovery code must be single-use');
-  const ownerRecoveryCodeAudit = await request('/api/users/audit-logs?q=mfa.recovery_code_used', { cookie: ownerCookie });
-  assert.equal(ownerRecoveryCodeAudit.response.status, 200);
-  assert.ok(ownerRecoveryCodeAudit.data.logs.length >= 3, 'Recovery-code use during login and MFA disable must be audited');
   const ownerSecondMfaSessionCookie = (await request('/api/auth/login', {
     method: 'POST', body: { username: 'institution.owner.test', password, mfaCode: makeTotp(mfaSetup.data.secret) }
   })).response.headers.get('set-cookie')?.split(';', 1)[0];
@@ -1015,6 +1012,10 @@ try {
   assert.equal(mfaDisabled.response.status, 200, 'MFA can be disabled only with current password and a valid TOTP');
   assert.equal((await request('/api/auth/me', { cookie: ownerSecondMfaSessionCookie })).response.status, 401,
     'Disabling MFA must revoke other pre-existing sessions');
+  const ownerRecoveryCodeAudit = await request('/api/users/audit-logs?q=mfa.recovery_code_used', { cookie: ownerCookie });
+  assert.equal(ownerRecoveryCodeAudit.response.status, 200);
+  assert.ok(ownerRecoveryCodeAudit.data.logs.length >= 3, 'Recovery-code use during login and MFA disable must be audited');
+
   const ownerAfterMfaDisable = await request('/api/auth/login', {
     method: 'POST', body: { username: 'institution.owner.test', password: password }
   });
