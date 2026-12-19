@@ -443,3 +443,64 @@ usersRouter.post('/password-reset-requests/:requestId/review', requireAuth, asyn
     client.release();
   }
 });
+
+
+// Account lifecycle: Owner controls Admin accounts; Admin controls HOD/Staff accounts.
+const accountStatusSchema = z.object({ status: z.enum(['active', 'suspended']) });
+usersRouter.patch('/:userId/status', requireAuth, async (req, res, next) => {
+  const parsed = accountStatusSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_ACCOUNT_STATUS' });
+  const actor = req.session.user!;
+  if (req.params.userId === actor.id) {
+    return res.status(403).json({ error: 'CANNOT_CHANGE_OWN_ACCOUNT_STATUS' });
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const target = await client.query(
+      `SELECT u.id, u.username, u.full_name, u.status, r.code AS role_code
+       FROM users u
+       JOIN user_roles ur ON ur.user_id = u.id
+       JOIN roles r ON r.id = ur.role_id AND r.institution_id = u.institution_id
+       WHERE u.id = $1 AND u.institution_id = $2
+       FOR UPDATE OF u`,
+      [req.params.userId, actor.institutionId]
+    );
+    if (!target.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'ACCOUNT_NOT_FOUND' });
+    }
+    const account = target.rows[0];
+    const canManageAdmin = account.role_code === 'admin'
+      && actor.roleCodes.includes('owner')
+      && actor.permissions.includes('accounts.status.manage_admin');
+    const canManageStaff = ['hod', 'staff'].includes(account.role_code)
+      && actor.roleCodes.includes('admin')
+      && actor.permissions.includes('accounts.status.manage_staff');
+    if (!canManageAdmin && !canManageStaff) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'ACCOUNT_STATUS_CHANGE_FORBIDDEN' });
+    }
+    const nextStatus = parsed.data.status;
+    await client.query(
+      'UPDATE users SET status = $1, is_active = $2, updated_at = NOW() WHERE id = $3 AND institution_id = $4',
+      [nextStatus, nextStatus === 'active', account.id, actor.institutionId]
+    );
+    if (nextStatus === 'suspended') {
+      await client.query(
+        "DELETE FROM user_sessions WHERE sess->'user'->>'id' = $1",
+        [account.id]
+      );
+    }
+    await audit(client, actor.institutionId, actor.id,
+      nextStatus === 'suspended' ? 'account.suspended' : 'account.reactivated',
+      account.id, { username: account.username, roleCode: account.role_code });
+    await client.query('COMMIT');
+    res.json({ user: { id: account.id, username: account.username, fullName: account.full_name, status: nextStatus } });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+});
