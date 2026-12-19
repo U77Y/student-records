@@ -243,6 +243,7 @@ try {
   await staffPage.locator('.modal form button').click();
   const mfaSecret = await staffPage.locator('.modal .notice b').innerText();
   assert.match(mfaSecret, /^[A-Z2-7]{32}$/);
+  await staffPage.locator('.modal input[name="currentPassword"]').fill(password);
   await staffPage.locator('.modal input[name="code"]').fill(makeTotp(mfaSecret));
   await staffPage.locator('.modal form button').click();
   await staffPage.locator('.modal ol li').first().waitFor();
