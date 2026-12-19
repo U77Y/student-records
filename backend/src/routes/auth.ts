@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { pool } from '../db';
+import { findUserSessionByKey, listActiveUserSessions } from '../session-management';
 import { requireAuth } from '../middleware/auth';
 
 export const authRouter = Router();
@@ -143,6 +144,51 @@ authRouter.post('/change-password', requireAuth, async (req, res, next) => {
   } finally {
     client.release();
   }
+});
+
+
+const sessionKeySchema = z.string().regex(/^[a-f0-9]{64}$/);
+authRouter.get('/sessions', requireAuth, async (req, res, next) => {
+  try {
+    const actor = req.session.user!;
+    const sessions = await listActiveUserSessions(pool, actor.id, req.sessionID);
+    res.json({ sessions, total: sessions.length });
+  } catch (error) { next(error); }
+});
+
+authRouter.delete('/sessions/:sessionKey', requireAuth, async (req, res, next) => {
+  const parsed = sessionKeySchema.safeParse(req.params.sessionKey);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_SESSION_KEY' });
+  const actor = req.session.user!;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const target = await findUserSessionByKey(client, actor.id, parsed.data);
+    if (!target) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'SESSION_NOT_FOUND' });
+    }
+    if (target.sid === req.sessionID) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'CANNOT_REVOKE_CURRENT_SESSION_USE_LOGOUT' });
+    }
+    await client.query(
+      "DELETE FROM user_sessions WHERE sid = $1 AND sess->'user'->>'id' = $2",
+      [target.sid, actor.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1, $2, 'session.revoked', 'session', $3, $4::jsonb)`,
+      [actor.institutionId, actor.id, actor.id, JSON.stringify({
+        targetUserId: actor.id, targetRole: actor.roleCodes[0] ?? 'unknown', scope: 'self'
+      })]
+    );
+    await client.query('COMMIT');
+    res.json({ revoked: true });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally { client.release(); }
 });
 
 authRouter.get('/me', requireAuth, (req, res) => {
