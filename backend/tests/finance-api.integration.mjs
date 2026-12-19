@@ -274,7 +274,7 @@ try {
       ...process.env,
       NODE_ENV: 'test',
       PORT: String(port),
-      APP_ORIGIN: 'http://localhost:5500',
+      APP_ORIGIN: origin,
       SESSION_SECRET: 'integration-test-session-secret-at-least-32-characters',
       MFA_ENCRYPTION_KEY: process.env.MFA_ENCRYPTION_KEY
     },
