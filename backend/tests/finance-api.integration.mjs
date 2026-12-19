@@ -605,6 +605,8 @@ try {
   assert.ok(adminAuditSearch.data.logs.every((item) => item.action.includes('account.suspended')));
   const adminAuditInvalidRange = await request('/api/users/audit-logs?from=2026-12-20&to=2026-12-01', { cookie: adminAfterReactivation });
   assert.equal(adminAuditInvalidRange.response.status, 400);
+  const adminAuditInvalidDate = await request('/api/users/audit-logs?from=2026-99-99', { cookie: adminAfterReactivation });
+  assert.equal(adminAuditInvalidDate.response.status, 400, 'Impossible calendar dates must be rejected as invalid filters');
   const staffAuditDenied = await request('/api/users/audit-logs', { cookie: reactivatedStaffCookie });
   assert.equal(staffAuditDenied.response.status, 403, 'Staff must not read audit logs');
 
