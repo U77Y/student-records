@@ -41,6 +41,16 @@ BEGIN
       )) <> 3 THEN
     RAISE EXCEPTION 'Staff request tenant ownership constraints were not created';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'users'
+      AND column_name = 'must_change_password'
+  ) THEN
+    RAISE EXCEPTION 'Forced password change account flag was not created';
+  END IF;
+  IF to_regclass('public.idx_users_must_change_password') IS NULL THEN
+    RAISE EXCEPTION 'Forced password change index was not created';
+  END IF;
   IF to_regclass('public.password_reset_requests') IS NULL THEN
     RAISE EXCEPTION 'password_reset_requests table was not created';
   END IF;
