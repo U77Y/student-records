@@ -121,26 +121,34 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
       if (/^\d{6}$/.test(suppliedCode) && account.mfa_secret_encrypted) {
         mfaValid = verifyTotp(decryptMfaSecret(account.mfa_secret_encrypted), suppliedCode);
       } else if (account.mfa_secret_encrypted && /^[A-Za-z0-9_-]{12,32}$/.test(suppliedCode)) {
-        const recoveryRows = await pool.query(
-          'SELECT id, code_hash FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2 AND used_at IS NULL ORDER BY id',
-          [account.id, account.institution_id]
-        );
-        for (const recovery of recoveryRows.rows) {
-          if (await bcrypt.compare(suppliedCode, recovery.code_hash)) {
-            const consumed = await pool.query(
-              'UPDATE user_mfa_recovery_codes SET used_at = NOW() WHERE id = $1 AND user_id = $2 AND institution_id = $3 AND used_at IS NULL',
-              [recovery.id, account.id, account.institution_id]
-            );
-            mfaValid = consumed.rowCount === 1;
-            if (mfaValid) {
-              await pool.query(
-                "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.recovery_code_used','user',$3,'{}'::jsonb)",
-                [account.institution_id, account.id, String(account.id)]
+        const recoveryClient = await pool.connect();
+        try {
+          await recoveryClient.query('BEGIN');
+          const recoveryRows = await recoveryClient.query(
+            'SELECT id, code_hash FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2 AND used_at IS NULL ORDER BY id FOR UPDATE',
+            [account.id, account.institution_id]
+          );
+          for (const recovery of recoveryRows.rows) {
+            if (await bcrypt.compare(suppliedCode, recovery.code_hash)) {
+              const consumed = await recoveryClient.query(
+                'UPDATE user_mfa_recovery_codes SET used_at = NOW() WHERE id = $1 AND user_id = $2 AND institution_id = $3 AND used_at IS NULL',
+                [recovery.id, account.id, account.institution_id]
               );
+              mfaValid = consumed.rowCount === 1;
+              if (mfaValid) {
+                await recoveryClient.query(
+                  "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.recovery_code_used','user',$3,'{}'::jsonb)",
+                  [account.institution_id, account.id, String(account.id)]
+                );
+              }
+              break;
             }
-            break;
           }
-        }
+          await recoveryClient.query('COMMIT');
+        } catch (error) {
+          await recoveryClient.query('ROLLBACK');
+          throw error;
+        } finally { recoveryClient.release(); }
       }
       if (!mfaValid) return res.status(401).json({ error: 'INVALID_MFA_CODE' });
     }
@@ -417,7 +425,32 @@ authRouter.post('/mfa/disable', requireAuth, async (req, res, next) => {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
     }
-    if (!verifyTotp(decryptMfaSecret(result.rows[0].mfa_secret_encrypted), parsed.data.code)) {
+    let factorValid = false;
+    if (/^\\d{6}$/.test(parsed.data.code)) {
+      factorValid = verifyTotp(decryptMfaSecret(result.rows[0].mfa_secret_encrypted), parsed.data.code);
+    } else if (/^[A-Za-z0-9_-]{12,32}$/.test(parsed.data.code)) {
+      const recoveryRows = await client.query(
+        'SELECT id, code_hash FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2 AND used_at IS NULL ORDER BY id FOR UPDATE',
+        [actor.id, actor.institutionId]
+      );
+      for (const recovery of recoveryRows.rows) {
+        if (await bcrypt.compare(parsed.data.code, recovery.code_hash)) {
+          const consumed = await client.query(
+            'UPDATE user_mfa_recovery_codes SET used_at = NOW() WHERE id = $1 AND user_id = $2 AND institution_id = $3 AND used_at IS NULL',
+            [recovery.id, actor.id, actor.institutionId]
+          );
+          factorValid = consumed.rowCount === 1;
+          if (factorValid) {
+            await client.query(
+              "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.recovery_code_used','user',$3,'{}'::jsonb)",
+              [actor.institutionId, actor.id, String(actor.id)]
+            );
+          }
+          break;
+        }
+      }
+    }
+    if (!factorValid) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'INVALID_MFA_CODE' });
     }
