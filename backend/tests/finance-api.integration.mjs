@@ -745,6 +745,34 @@ try {
   const suspendedSession = await request('/api/finance/payments', { cookie: newStaffCookie });
   assert.equal(suspendedSession.response.status, 401, 'Suspending an account must invalidate its existing session');
 
+  // Session security policy: five concurrent sessions, 30-minute idle timeout,
+  // and a 12-hour absolute lifetime.
+  const securityCookies = [];
+  for (let i = 0; i < 6; i++) securityCookies.push(await login('ict.staff.test'));
+  const securitySessions = await request('/api/auth/sessions', { cookie: securityCookies[5] });
+  assert.equal(securitySessions.response.status, 200);
+  assert.equal(securitySessions.data.total, 5, 'An account must never retain more than five active sessions');
+  assert.equal((await request('/api/auth/me', { cookie: securityCookies[0] })).response.status, 401,
+    'The oldest session must be evicted when the concurrent-session limit is exceeded');
+  const securityUserId = (await pool.query("SELECT id FROM users WHERE username = 'ict.staff.test'")).rows[0].id;
+  await pool.query(
+    `UPDATE user_sessions
+     SET sess = jsonb_set(sess::jsonb, '{lastActivityAt}', to_jsonb((EXTRACT(EPOCH FROM NOW()) * 1000 - 31 * 60 * 1000)::bigint))::json
+     WHERE sess->'user'->>'id' = $1`,
+    [securityUserId]
+  );
+  assert.equal((await request('/api/auth/me', { cookie: securityCookies[5] })).response.status, 401,
+    'A session inactive for more than 30 minutes must expire');
+  const absoluteCookie = await login('ict.staff.test');
+  await pool.query(
+    `UPDATE user_sessions
+     SET sess = jsonb_set(sess::json, '{authenticatedAt}', to_jsonb((EXTRACT(EPOCH FROM NOW()) * 1000 - 13 * 60 * 60 * 1000)::bigint))::json
+     WHERE sess->'user'->>'id' = $1`,
+    [securityUserId]
+  );
+  assert.equal((await request('/api/auth/me', { cookie: absoluteCookie })).response.status, 401,
+    'A session older than 12 hours must expire even when recently active');
+
   console.log('Finance API integration tests: PASS');
   console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
 } finally {
