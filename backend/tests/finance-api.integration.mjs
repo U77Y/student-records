@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import bcrypt from 'bcryptjs';
-import { makeTotp } from '../dist/src/mfa.js';
+import { decryptMfaSecret, makeTotp } from '../dist/src/mfa.js';
 
 process.env.MFA_ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 import pg from 'pg';
@@ -828,6 +828,11 @@ try {
   const mfaSetup = await request('/api/auth/mfa/setup', { method: 'POST', cookie: ownerCookie, body: { currentPassword: password } });
   assert.equal(mfaSetup.response.status, 200, `MFA setup failed: ${JSON.stringify(mfaSetup.data)}`);
   assert.ok(mfaSetup.data.secret && mfaSetup.data.otpauthUri.startsWith('otpauth://totp/'));
+  const encryptedPendingSecret = (await pool.query(
+    "SELECT mfa_pending_secret_encrypted FROM users WHERE username = 'institution.owner.test'"
+  )).rows[0].mfa_pending_secret_encrypted;
+  assert.notEqual(encryptedPendingSecret, mfaSetup.data.secret, 'Authenticator secret must not be stored in plaintext');
+  assert.equal(decryptMfaSecret(encryptedPendingSecret), mfaSetup.data.secret, 'Encrypted authenticator secret must decrypt correctly with the dedicated key');
   const mfaConfirm = await request('/api/auth/mfa/confirm', {
     method: 'POST', cookie: ownerCookie,
     body: { code: makeTotp(mfaSetup.data.secret) }
@@ -835,6 +840,12 @@ try {
   assert.equal(mfaConfirm.response.status, 200, `MFA confirmation failed: ${JSON.stringify(mfaConfirm.data)}`);
   assert.equal(mfaConfirm.data.enabled, true);
   assert.equal(mfaConfirm.data.recoveryCodes.length, 10);
+  const storedRecoveryHashes = (await pool.query(
+    "SELECT code_hash FROM user_mfa_recovery_codes WHERE user_id = (SELECT id FROM users WHERE username = 'institution.owner.test') ORDER BY id"
+  )).rows.map(row => row.code_hash);
+  assert.equal(storedRecoveryHashes.length, 10);
+  assert.ok(storedRecoveryHashes.every(hash => !mfaConfirm.data.recoveryCodes.includes(hash)), 'Recovery codes must never be stored in plaintext');
+  assert.equal(await bcrypt.compare(mfaConfirm.data.recoveryCodes[0], storedRecoveryHashes[0]), true, 'Recovery code must be stored as a bcrypt hash');
   const mfaStatusAfter = await request('/api/auth/mfa/status', { cookie: ownerCookie });
   assert.equal(mfaStatusAfter.data.enabled, true);
   assert.equal(mfaStatusAfter.data.recoveryCodesRemaining, 10);
