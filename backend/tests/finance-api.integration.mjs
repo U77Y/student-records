@@ -619,6 +619,15 @@ try {
     body: { currentPassword: staffPermanentPassword, code: makeTotp(staffMfaSetup.data.secret) }
   });
   assert.equal(staffMfaConfirm.response.status, 200);
+  const staffTotpCode = makeTotp(staffMfaSetup.data.secret, Date.now() + 30000);
+  const staffTotpLogin = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'finance.staff.test', password: staffPermanentPassword, mfaCode: staffTotpCode }
+  });
+  assert.equal(staffTotpLogin.response.status, 200, 'A fresh TOTP step must allow login');
+  const staffTotpReplay = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'finance.staff.test', password: staffPermanentPassword, mfaCode: staffTotpCode }
+  });
+  assert.equal(staffTotpReplay.response.status, 401, 'The same TOTP time-step must not be accepted twice');
   assert.equal((await request('/api/auth/me', { cookie: staffExtraMfaSession })).response.status, 401,
     'Enabling MFA must revoke other pre-existing sessions');
   const staffRecoveryRequest = await request('/api/auth/mfa/recovery-request', {
@@ -650,6 +659,8 @@ try {
   const adminMfaAudit = await request('/api/users/audit-logs?q=mfa.recovery_approved', { cookie: adminCookie });
   assert.equal(adminMfaAudit.response.status, 200);
   assert.ok(adminMfaAudit.data.logs.some(item => item.action === 'mfa.recovery_approved'), 'Admin audit log must show approved staff MFA recovery');
+  const adminTotpAudit = await request('/api/users/audit-logs?q=mfa.totp_used', { cookie: adminCookie });
+  assert.ok(adminTotpAudit.data.logs.some(item => item.action === 'mfa.totp_used'), 'Admin audit log must include staff TOTP authentication');
   assert.equal((await request('/api/auth/me', { cookie: newStaffCookie })).response.status, 401,
     'MFA recovery approval must invalidate every existing target session');
   const staffMfaAfterRecovery = await pool.query(
@@ -983,10 +994,20 @@ try {
   });
   assert.equal(ownerBadMfa.response.status, 401);
   assert.equal(ownerBadMfa.data.error, 'INVALID_MFA_CODE');
+  const ownerValidTotpCode = makeTotp(mfaSetup.data.secret, Date.now() + 30000);
   const ownerValidMfa = await request('/api/auth/login', {
-    method: 'POST', body: { username: 'institution.owner.test', password: password, mfaCode: makeTotp(mfaSetup.data.secret) }
+    method: 'POST', body: { username: 'institution.owner.test', password: password, mfaCode: ownerValidTotpCode }
   });
-  assert.equal(ownerValidMfa.response.status, 200, 'A valid authenticator code must complete login');
+  assert.equal(ownerValidMfa.response.status, 200, 'A fresh authenticator time-step must complete login');
+  const ownerTotpReplay = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'institution.owner.test', password, mfaCode: ownerValidTotpCode }
+  });
+  assert.equal(ownerTotpReplay.response.status, 401, 'A previously accepted TOTP step must be rejected');
+  const ownerTotpReplayForDisable = await request('/api/auth/mfa/disable', {
+    method: 'POST', cookie: ownerCookie,
+    body: { currentPassword: password, code: ownerValidTotpCode }
+  });
+  assert.equal(ownerTotpReplayForDisable.response.status, 400, 'A TOTP step already used for login cannot be replayed to disable MFA');
   const recoveryLogin = await request('/api/auth/login', {
     method: 'POST', body: { username: 'institution.owner.test', password: password, mfaCode: mfaConfirm.data.recoveryCodes[0] }
   });
@@ -1002,7 +1023,7 @@ try {
   });
   assert.equal(reusedRecoveryLogin.response.status, 401, 'A recovery code must be single-use');
   const ownerSecondMfaSessionCookie = (await request('/api/auth/login', {
-    method: 'POST', body: { username: 'institution.owner.test', password, mfaCode: makeTotp(mfaSetup.data.secret) }
+    method: 'POST', body: { username: 'institution.owner.test', password, mfaCode: mfaConfirm.data.recoveryCodes[3] }
   })).response.headers.get('set-cookie')?.split(';', 1)[0];
   assert.ok(ownerSecondMfaSessionCookie, 'Second owner MFA session should be created');
   const mfaDisabled = await request('/api/auth/mfa/disable', {
