@@ -55,8 +55,8 @@ These documents collect institutional decisions before additional workflows are 
 - [Department Workflow Specifications — Batch 2 (HR, Procurement & Stores, Library, Student Welfare, ICT)](docs/NEMAHAI_DEPARTMENT_WORKFLOW_SPECIFICATIONS_BATCH_2_HR_PROCUREMENT_LIBRARY_WELFARE_ICT.md)
 - [Consolidated Requirements Traceability & Cross-Department Validation](docs/NEMAHAI_CONSOLIDATED_REQUIREMENTS_TRACEABILITY_CROSS_DEPARTMENT_VALIDATION.md)
 - [Department-based user management and RBAC baseline](docs/NEMAHAI_DEPARTMENT_USER_MANAGEMENT_RBAC.md)
-- [User Roles, Permissions & Department Access Matrix](docs/NEMAHAI_USER_ROLES_PERMISSIONS_DEPARTMENT_ACCESS_MATRIX.md)
 - [Backup and restore runbook draft](backend/docs/backup-and-restore.md)
+- [User Roles, Permissions & Department Access Matrix](docs/NEMAHAI_USER_ROLES_PERMISSIONS_DEPARTMENT_ACCESS_MATRIX.md)
 
 ## Important limitations — NOT production-ready
 This is a **frontend test prototype**, not a secure live college information system.
