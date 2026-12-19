@@ -507,10 +507,14 @@ usersRouter.patch('/:userId/status', requireAuth, async (req, res, next) => {
 
 
 // Institution audit viewer. Owners can inspect all events; Admins see only HOD/Staff activity.
+const auditDateSchema = z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).refine((value) => {
+  const parsed = new Date(value + 'T00:00:00.000Z');
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+});
 const auditQuerySchema = z.object({
   q: z.string().trim().max(120).optional(),
-  from: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional(),
-  to: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional(),
+  from: auditDateSchema.optional(),
+  to: auditDateSchema.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).max(10000).default(0)
 });
