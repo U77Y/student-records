@@ -30,6 +30,7 @@ A responsive, browser-based prototype for testing the College Student Records wo
 These documents collect institutional decisions before additional workflows are implemented. They are discovery checklists, not approved policy or implemented functionality.
 
 - [Finance requirements discovery checklist](docs/NEMAHAI_FINANCE_DISCOVERY_CHECKLIST.md)
+- [Department Workflow Specifications — Batch 1 (Administration, Finance, Admissions & Registry, Academic, Examinations)](docs/NEMAHAI_DEPARTMENT_WORKFLOW_SPECIFICATIONS_BATCH_1_ADMIN_FINANCE_REGISTRY_ACADEMIC_EXAMINATIONS.md)
 - [Academic & Examination requirements discovery checklist](docs/NEMAHAI_ACADEMIC_EXAMINATION_DISCOVERY_CHECKLIST.md)
 - [HR & Staff Management requirements discovery checklist](docs/NEMAHAI_HR_STAFF_MANAGEMENT_DISCOVERY_CHECKLIST.md)
 - [Procurement & Stores requirements discovery checklist](docs/NEMAHAI_PROCUREMENT_STORES_DISCOVERY_CHECKLIST.md)
