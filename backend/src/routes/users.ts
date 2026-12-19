@@ -504,3 +504,74 @@ usersRouter.patch('/:userId/status', requireAuth, async (req, res, next) => {
     client.release();
   }
 });
+
+
+// Institution audit viewer. Owners can inspect all events; Admins see only HOD/Staff activity.
+const auditQuerySchema = z.object({
+  q: z.string().trim().max(120).optional(),
+  from: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional(),
+  to: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).max(10000).default(0)
+});
+usersRouter.get('/audit-logs', requireAuth, async (req, res, next) => {
+  const actor = req.session.user!;
+  const isOwner = actor.roleCodes.includes('owner') && actor.permissions.includes('audit.logs.read_all');
+  const isAdmin = actor.roleCodes.includes('admin') && actor.permissions.includes('audit.logs.read_staff');
+  if (!isOwner && !isAdmin) return res.status(403).json({ error: 'AUDIT_LOG_ACCESS_FORBIDDEN' });
+  const parsed = auditQuerySchema.safeParse(req.query);
+  if (!parsed.success || (parsed.data.from && parsed.data.to && parsed.data.from > parsed.data.to)) {
+    return res.status(400).json({ error: 'INVALID_AUDIT_FILTERS' });
+  }
+  try {
+    const { q, from, to, limit, offset } = parsed.data;
+    const result = await pool.query(
+      `SELECT a.id, a.action, a.entity_type, a.entity_id, a.details, a.created_at,
+              actor.id AS actor_user_id, actor.username AS actor_username,
+              actor.full_name AS actor_name,
+              target.username AS target_username, target.full_name AS target_name,
+              COUNT(*) OVER()::int AS total_count
+       FROM audit_logs a
+       LEFT JOIN users actor ON actor.id = a.actor_user_id
+         AND actor.institution_id = a.institution_id
+       LEFT JOIN users target ON target.id::text = COALESCE(a.details->>'targetUserId', a.entity_id)
+         AND target.institution_id = a.institution_id
+       WHERE a.institution_id = $1
+         AND ($2::date IS NULL OR a.created_at::date >= $2::date)
+         AND ($3::date IS NULL OR a.created_at::date <= $3::date)
+         AND ($4::text IS NULL OR (
+           a.action ILIKE '%' || $4 || '%'
+           OR a.entity_type ILIKE '%' || $4 || '%'
+           OR a.entity_id ILIKE '%' || $4 || '%'
+           OR COALESCE(actor.username, '') ILIKE '%' || $4 || '%'
+           OR COALESCE(actor.full_name, '') ILIKE '%' || $4 || '%'
+           OR COALESCE(target.username, '') ILIKE '%' || $4 || '%'
+           OR COALESCE(target.full_name, '') ILIKE '%' || $4 || '%'
+         ))
+         AND ($5::boolean = TRUE OR (
+           a.action LIKE 'staff_request.%'
+           OR (a.action = 'account.created' AND a.details->>'roleCode' IN ('hod', 'staff'))
+           OR (a.action IN ('account.suspended', 'account.reactivated') AND a.details->>'roleCode' IN ('hod', 'staff'))
+           OR (a.action IN ('password_reset.approved', 'password_reset.rejected') AND a.details->>'targetRole' IN ('hod', 'staff'))
+           OR (a.action = 'password_reset.requested' AND EXISTS (
+             SELECT 1 FROM users reset_target
+             JOIN user_roles reset_ur ON reset_ur.user_id = reset_target.id
+             JOIN roles reset_role ON reset_role.id = reset_ur.role_id
+               AND reset_role.institution_id = reset_target.institution_id
+             WHERE reset_target.id::text = a.details->>'targetUserId'
+               AND reset_target.institution_id = a.institution_id
+               AND reset_role.code IN ('hod', 'staff')
+           ))
+         ))
+       ORDER BY a.created_at DESC, a.id DESC
+       LIMIT $6 OFFSET $7`,
+      [actor.institutionId, from ?? null, to ?? null, q || null, isOwner, limit, offset]
+    );
+    res.json({
+      logs: result.rows.map(({ total_count, ...row }) => row),
+      total: result.rows[0]?.total_count ?? 0,
+      limit,
+      offset
+    });
+  } catch (error) { next(error); }
+});
