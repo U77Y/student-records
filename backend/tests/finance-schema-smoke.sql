@@ -16,6 +16,16 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'append-only payment event trigger was not created';
   END IF;
+  IF (SELECT COUNT(*) FROM pg_constraint
+      WHERE conname IN (
+        'finance_payments_department_tenant_fk',
+        'finance_payments_submitter_tenant_fk',
+        'finance_payments_reviewer_tenant_fk',
+        'finance_payment_events_payment_tenant_fk',
+        'finance_payment_events_actor_tenant_fk'
+      )) <> 5 THEN
+    RAISE EXCEPTION 'Finance tenant ownership constraints were not created';
+  END IF;
   IF (SELECT COUNT(*) FROM permissions
       WHERE code IN ('finance.payments.read', 'finance.payments.create', 'finance.payments.review')) <> 3 THEN
     RAISE EXCEPTION 'Finance permissions were not seeded';
