@@ -984,7 +984,7 @@ try {
   assert.ok(ownerSecondMfaSessionCookie, 'Second owner MFA session should be created');
   const mfaDisabled = await request('/api/auth/mfa/disable', {
     method: 'POST', cookie: ownerCookie,
-    body: { currentPassword: password, code: makeTotp(mfaSetup.data.secret) }
+    body: { currentPassword: password, code: mfaConfirm.data.recoveryCodes[1] }
   });
   assert.equal(mfaDisabled.response.status, 200, 'MFA can be disabled only with current password and a valid TOTP');
   assert.equal((await request('/api/auth/me', { cookie: ownerSecondMfaSessionCookie })).response.status, 401,
