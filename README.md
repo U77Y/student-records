@@ -31,6 +31,7 @@ These documents collect institutional decisions before additional workflows are 
 
 - [Finance requirements discovery checklist](docs/NEMAHAI_FINANCE_DISCOVERY_CHECKLIST.md)
 - [Academic & Examination requirements discovery checklist](docs/NEMAHAI_ACADEMIC_EXAMINATION_DISCOVERY_CHECKLIST.md)
+- [Department Workflow Specifications — Batch 2 (HR, Procurement & Stores, Library, Student Welfare, ICT)](docs/NEMAHAI_DEPARTMENT_WORKFLOW_SPECIFICATIONS_BATCH_2_HR_PROCUREMENT_LIBRARY_WELFARE_ICT.md)
 - [HR & Staff Management requirements discovery checklist](docs/NEMAHAI_HR_STAFF_MANAGEMENT_DISCOVERY_CHECKLIST.md)
 - [Procurement & Stores requirements discovery checklist](docs/NEMAHAI_PROCUREMENT_STORES_DISCOVERY_CHECKLIST.md)
 - [Library Management requirements discovery checklist](docs/NEMAHAI_LIBRARY_MANAGEMENT_DISCOVERY_CHECKLIST.md)
@@ -52,7 +53,6 @@ These documents collect institutional decisions before additional workflows are 
 - [Institutional Governance, Project Management & Requirements Traceability discovery checklist](docs/NEMAHAI_INSTITUTIONAL_GOVERNANCE_PROJECT_REQUIREMENTS_TRACEABILITY_DISCOVERY_CHECKLIST.md)
 - [Business Process Mapping & Workflow Specifications discovery checklist](docs/NEMAHAI_BUSINESS_PROCESS_MAPPING_WORKFLOW_SPECIFICATIONS_DISCOVERY_CHECKLIST.md)
 - [Department Workflow Specifications — Batch 1 (Administration, Finance, Admissions & Registry, Academic, Examinations)](docs/NEMAHAI_DEPARTMENT_WORKFLOW_SPECIFICATIONS_BATCH_1_ADMIN_FINANCE_REGISTRY_ACADEMIC_EXAMINATIONS.md)
-- [Department Workflow Specifications — Batch 2 (HR, Procurement & Stores, Library, Student Welfare, ICT)](docs/NEMAHAI_DEPARTMENT_WORKFLOW_SPECIFICATIONS_BATCH_2_HR_PROCUREMENT_LIBRARY_WELFARE_ICT.md)
 - [Department-based user management and RBAC baseline](docs/NEMAHAI_DEPARTMENT_USER_MANAGEMENT_RBAC.md)
 - [Backup and restore runbook draft](backend/docs/backup-and-restore.md)
 
