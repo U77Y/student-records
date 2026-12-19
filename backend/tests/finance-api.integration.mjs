@@ -47,14 +47,14 @@ async function seed() {
   )).rows[0].id;
 
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin')"
   );
   assert.equal(grants.rows.length, 8, 'Finance, password reset and account lifecycle permissions must exist after migrations');
   for (const grant of grants.rows) {
     if (grant.code === 'finance.payments.read' || grant.code === 'finance.payments.create' || grant.code === 'password_reset.request') {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
     }
-    if (grant.code !== 'password_reset.review_staff' && grant.code !== 'password_reset.review_admin') {
+    if (['finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
     }
     if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff'].includes(grant.code)) {
