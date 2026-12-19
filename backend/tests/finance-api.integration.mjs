@@ -49,7 +49,7 @@ async function seed() {
   const grants = await pool.query(
     "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin')"
   );
-  assert.equal(grants.rows.length, 6, 'Finance and password reset permissions must exist after migrations');
+  assert.equal(grants.rows.length, 8, 'Finance, password reset and account lifecycle permissions must exist after migrations');
   for (const grant of grants.rows) {
     if (grant.code === 'finance.payments.read' || grant.code === 'finance.payments.create' || grant.code === 'password_reset.request') {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
@@ -57,10 +57,10 @@ async function seed() {
     if (grant.code !== 'password_reset.review_staff' && grant.code !== 'password_reset.review_admin') {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
     }
-    if (['password_reset.request','password_reset.review_staff'].includes(grant.code)) {
+    if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRole, grant.id]);
     }
-    if (['password_reset.request','password_reset.review_admin'].includes(grant.code)) {
+    if (['password_reset.request','password_reset.review_admin','accounts.status.manage_admin'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ownerRole, grant.id]);
     }
   }
@@ -543,7 +543,44 @@ try {
   assert.equal(ownerApprovesAdmin.response.status, 200);
   const adminOldSession = await request('/api/auth/me', { cookie: adminCookie });
   assert.equal(adminOldSession.response.status, 401, 'Owner-approved admin reset must invalidate existing admin sessions');
+  const refreshedAdminCookie = await login('system.admin.test', 'New-Admin-Password-2026!');
+
+  // Account lifecycle is role-scoped and audited: Admin manages HOD/Staff; Owner manages Admin.
+  const otherStaffCookie = await login('ict.staff.test');
+  const adminSuspendsStaff = await request(`/api/users/${fixtures.otherStaffId}/status`, {
+    method: 'PATCH', cookie: refreshedAdminCookie, body: { status: 'suspended' }
+  });
+  assert.equal(adminSuspendsStaff.response.status, 200);
+  assert.equal(adminSuspendsStaff.data.user.status, 'suspended');
+  const suspendedStaffSession = await request('/api/auth/me', { cookie: otherStaffCookie });
+  assert.equal(suspendedStaffSession.response.status, 401, 'Suspension must invalidate existing staff sessions');
+  const adminReactivatesStaff = await request(`/api/users/${fixtures.otherStaffId}/status`, {
+    method: 'PATCH', cookie: refreshedAdminCookie, body: { status: 'active' }
+  });
+  assert.equal(adminReactivatesStaff.response.status, 200);
+  assert.equal(adminReactivatesStaff.data.user.status, 'active');
+  const reactivatedStaffCookie = await login('ict.staff.test');
+  assert.equal((await request('/api/auth/me', { cookie: reactivatedStaffCookie })).response.status, 200);
+
+  const adminCannotSuspendAdmin = await request(`/api/users/${fixtures.adminId}/status`, {
+    method: 'PATCH', cookie: refreshedAdminCookie, body: { status: 'suspended' }
+  });
+  assert.equal(adminCannotSuspendAdmin.response.status, 403, 'Admin cannot suspend another Admin');
+  const ownerSuspendsAdmin = await request(`/api/users/${fixtures.adminId}/status`, {
+    method: 'PATCH', cookie: ownerCookie, body: { status: 'suspended' }
+  });
+  assert.equal(ownerSuspendsAdmin.response.status, 200);
+  assert.equal(ownerSuspendsAdmin.data.user.status, 'suspended');
+  const ownerReactivatesAdmin = await request(`/api/users/${fixtures.adminId}/status`, {
+    method: 'PATCH', cookie: ownerCookie, body: { status: 'active' }
+  });
+  assert.equal(ownerReactivatesAdmin.response.status, 200);
   await login('system.admin.test', 'New-Admin-Password-2026!');
+
+  const adminCannotSuspendSelf = await request(`/api/users/${fixtures.adminId}/status`, {
+    method: 'PATCH', cookie: refreshedAdminCookie, body: { status: 'suspended' }
+  });
+  assert.equal(adminCannotSuspendSelf.response.status, 403, 'Users cannot change their own account status');
 
   // Existing sessions must pick up permission revocations immediately.
   await pool.query(
