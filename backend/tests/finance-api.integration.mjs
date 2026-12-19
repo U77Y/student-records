@@ -582,6 +582,32 @@ try {
   });
   assert.equal(adminCannotSuspendSelf.response.status, 403, 'Users cannot change their own account status');
 
+  // Audit viewer: Owner sees institution-wide history; Admin sees HOD/Staff activity only.
+  await pool.query(
+    `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+     VALUES ($1, $2, 'account.suspended', 'user', $3, $4::jsonb)`,
+    [fixtures.foreignInstitution, fixtures.foreignUserId, fixtures.foreignUserId, JSON.stringify({ username: 'foreign.staff', roleCode: 'staff' })]
+  );
+  const ownerAudit = await request('/api/users/audit-logs?limit=100', { cookie: ownerCookie });
+  assert.equal(ownerAudit.response.status, 200);
+  assert.ok(ownerAudit.data.logs.some((item) => item.action === 'account.suspended' && item.details?.roleCode === 'admin'),
+    'Owner audit view must include Admin account lifecycle events');
+  assert.ok(!ownerAudit.data.logs.some((item) => item.actor_username === 'foreign.staff'),
+    'Audit viewer must never expose another institution logs');
+  const adminAudit = await request('/api/users/audit-logs?limit=100', { cookie: adminAfterReactivation });
+  assert.equal(adminAudit.response.status, 200);
+  assert.ok(adminAudit.data.logs.some((item) => item.action === 'password_reset.approved' && item.details?.targetRole === 'staff'),
+    'Admin audit view must include staff password reset decisions');
+  assert.ok(!adminAudit.data.logs.some((item) => item.details?.roleCode === 'admin' || item.details?.targetRole === 'admin'),
+    'Admin audit view must hide administrator-level activity');
+  const adminAuditSearch = await request('/api/users/audit-logs?q=account.suspended&limit=20', { cookie: adminAfterReactivation });
+  assert.equal(adminAuditSearch.response.status, 200);
+  assert.ok(adminAuditSearch.data.logs.every((item) => item.action.includes('account.suspended')));
+  const adminAuditInvalidRange = await request('/api/users/audit-logs?from=2026-12-20&to=2026-12-01', { cookie: adminAfterReactivation });
+  assert.equal(adminAuditInvalidRange.response.status, 400);
+  const staffAuditDenied = await request('/api/users/audit-logs', { cookie: reactivatedStaffCookie });
+  assert.equal(staffAuditDenied.response.status, 403, 'Staff must not read audit logs');
+
   // Existing sessions must pick up permission revocations immediately.
   await pool.query(
     `DELETE FROM role_permissions
