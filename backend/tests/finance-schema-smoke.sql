@@ -64,6 +64,10 @@ BEGIN
     RAISE EXCEPTION 'Account lifecycle permissions were not seeded';
   END IF;
   IF (SELECT COUNT(*) FROM permissions
+      WHERE code IN ('audit.logs.read_staff', 'audit.logs.read_all')) <> 2 THEN
+    RAISE EXCEPTION 'Audit viewer permissions were not seeded';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions
       WHERE code IN ('finance.payments.read', 'finance.payments.create', 'finance.payments.review')) <> 3 THEN
     RAISE EXCEPTION 'Finance permissions were not seeded';
   END IF;
