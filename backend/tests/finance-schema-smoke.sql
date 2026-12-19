@@ -86,6 +86,21 @@ BEGIN
       WHERE code IN ('audit.logs.read_staff', 'audit.logs.read_all')) <> 2 THEN
     RAISE EXCEPTION 'Audit viewer permissions were not seeded';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'mfa_enabled'
+  ) THEN
+    RAISE EXCEPTION 'MFA account flag was not created';
+  END IF;
+  IF to_regclass('public.user_mfa_recovery_codes') IS NULL THEN
+    RAISE EXCEPTION 'MFA recovery code table was not created';
+  END IF;
+  IF to_regclass('public.idx_user_mfa_recovery_codes_unused') IS NULL THEN
+    RAISE EXCEPTION 'MFA recovery code index was not created';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_mfa_recovery_codes_user_tenant_fk') THEN
+    RAISE EXCEPTION 'MFA recovery code tenant ownership constraint was not created';
+  END IF;
   IF to_regclass('public.user_sessions') IS NULL THEN
     RAISE EXCEPTION 'PostgreSQL user session table was not created';
   END IF;
