@@ -26,6 +26,21 @@ BEGIN
       )) <> 5 THEN
     RAISE EXCEPTION 'Finance tenant ownership constraints were not created';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgname = 'audit_logs_no_update_delete'
+      AND NOT tgisinternal
+  ) THEN
+    RAISE EXCEPTION 'append-only audit log trigger was not created';
+  END IF;
+  IF (SELECT COUNT(*) FROM pg_constraint
+      WHERE conname IN (
+        'staff_requests_requester_tenant_fk',
+        'staff_requests_department_tenant_fk',
+        'staff_requests_reviewer_tenant_fk'
+      )) <> 3 THEN
+    RAISE EXCEPTION 'Staff request tenant ownership constraints were not created';
+  END IF;
   IF (SELECT COUNT(*) FROM permissions
       WHERE code IN ('finance.payments.read', 'finance.payments.create', 'finance.payments.review')) <> 3 THEN
     RAISE EXCEPTION 'Finance permissions were not seeded';
