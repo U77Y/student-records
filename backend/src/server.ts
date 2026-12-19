@@ -51,7 +51,7 @@ app.use(session({
     httpOnly: true,
     secure: isProduction,
     sameSite: 'lax',
-    maxAge: 8 * 60 * 60 * 1000
+    maxAge: 30 * 60 * 1000
   }
 }));
 
