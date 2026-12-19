@@ -326,6 +326,13 @@ try {
   assert.equal(oldInitialLogin.response.status, 401, 'Initial password must stop working after forced change');
   const permanentLogin = await login('newly.provisioned.staff', 'Permanent-Staff-Password-2026!');
   assert.equal((await request('/api/auth/me', { cookie: permanentLogin })).data.user.mustChangePassword, false);
+  const previousPasswordReuse = await request('/api/auth/change-password', {
+    method: 'POST', cookie: permanentLogin,
+    body: { currentPassword: 'Permanent-Staff-Password-2026!', newPassword: initialStaffPassword }
+  });
+  assert.equal(previousPasswordReuse.response.status, 400);
+  assert.equal(previousPasswordReuse.data.error, 'PASSWORD_REUSE_NOT_ALLOWED',
+    'A user must not reuse a previously used password');
 
   const staffCookie = await login('finance.staff.test');
   const hodCookie = await login('finance.hod.test');
@@ -570,6 +577,12 @@ try {
   assert.equal(ownerQueue.response.status, 200);
   assert.ok(!ownerQueue.data.requests.some((item) => item.id === staffReset.data.request.id), 'Owner queue must not expose staff reset requests');
   const resetPassword = 'New-Staff-Password-2026!';
+  const resetPasswordReuse = await request(`/api/users/password-reset-requests/${staffReset.data.request.id}/review`, {
+    method: 'POST', cookie: adminCookie, body: { decision: 'approve', newPassword: password }
+  });
+  assert.equal(resetPasswordReuse.response.status, 400);
+  assert.equal(resetPasswordReuse.data.error, 'PASSWORD_REUSE_NOT_ALLOWED',
+    'Password reset approval must reject a recently used password');
   const staffResetApproved = await request(`/api/users/password-reset-requests/${staffReset.data.request.id}/review`, {
     method: 'POST', cookie: adminCookie, body: { decision: 'approve', newPassword: resetPassword }
   });
@@ -590,6 +603,13 @@ try {
   });
   assert.equal(staffCompletesReset.response.status, 200);
   assert.equal((await request('/api/auth/me', { cookie: newStaffCookie })).data.user.mustChangePassword, false);
+  const staffPreviousPasswordReuse = await request('/api/auth/change-password', {
+    method: 'POST', cookie: newStaffCookie,
+    body: { currentPassword: staffPermanentPassword, newPassword: password }
+  });
+  assert.equal(staffPreviousPasswordReuse.response.status, 400);
+  assert.equal(staffPreviousPasswordReuse.data.error, 'PASSWORD_REUSE_NOT_ALLOWED',
+    'Password change must reject passwords used before a password reset');
   const staffPasswordChangeAudit = await request('/api/users/audit-logs?q=password.changed', { cookie: adminCookie });
   assert.equal(staffPasswordChangeAudit.response.status, 200);
   assert.ok(staffPasswordChangeAudit.data.logs.some((item) => item.action === 'password.changed' && item.actor_username === 'finance.staff.test'), 'Admin audit view must include staff password-change events');
