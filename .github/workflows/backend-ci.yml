@@ -44,6 +44,8 @@ jobs:
         run: npm run typecheck
       - name: Build
         run: npm run build
+      - name: Verify production configuration security
+        run: node tests/config-security.mjs
 
   postgres-migration-smoke:
     runs-on: ubuntu-latest
