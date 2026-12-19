@@ -49,16 +49,17 @@ async function seedUsers() {
     await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
   }
   const passwordHash = await bcrypt.hash(password, 4);
-  async function makeUser(username, roleId) {
+  async function makeUser(username, roleId, mustChangePassword = false) {
     const userId = (await pool.query(
-      "INSERT INTO users (institution_id, username, full_name, password_hash, status, is_active) VALUES ($1,$2,$3,$4,'active',TRUE) RETURNING id",
-      [institutionId, username, username === 'finance.browser.hod' ? 'Browser Finance HOD' : 'Browser Finance Staff', passwordHash]
+      "INSERT INTO users (institution_id, username, full_name, password_hash, status, is_active, must_change_password) VALUES ($1,$2,$3,$4,'active',TRUE,$5) RETURNING id",
+      [institutionId, username, username === 'finance.browser.hod' ? 'Browser Finance HOD' : username === 'finance.browser.newhire' ? 'Browser New Hire' : 'Browser Finance Staff', passwordHash, mustChangePassword]
     )).rows[0].id;
     await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1,$2)', [userId, roleId]);
     await pool.query('INSERT INTO user_departments (user_id, department_id) VALUES ($1,$2)', [userId, departmentId]);
   }
   await makeUser('finance.browser.staff', staffRoleId);
   await makeUser('finance.browser.hod', hodRoleId);
+  await makeUser('finance.browser.newhire', staffRoleId, true);
 }
 
 async function waitFor(url) {
@@ -294,8 +295,39 @@ try {
   assert.equal(selfPayment.status, 'pending', 'Blocked self-review must leave payment pending');
   await hodContext.close();
 
+
+  // Browser-level forced password rotation: the new hire cannot access modules until changing the temporary password.
+  const newHireContext = await browser.newContext();
+  const newHirePage = await newHireContext.newPage();
+  await newHirePage.route('**/api/**', async route => {
+    const request = route.request();
+    const parsed = new URL(request.url());
+    const response = await route.fetch({ url: apiOrigin + parsed.pathname + parsed.search });
+    await route.fulfill({ response });
+  });
+  await newHirePage.goto(webOrigin);
+  await newHirePage.locator('#loginUsername').fill('finance.browser.newhire');
+  await newHirePage.locator('#loginPassword').fill(password);
+  await newHirePage.locator('#enterBtn').click();
+  await newHirePage.locator('#forcedPasswordForm').waitFor();
+  assert.equal(await newHirePage.locator('[data-page="finance"]').count(), 0, 'New hire must not see module navigation before password rotation');
+  await newHirePage.locator('input[name="currentPassword"]').fill(password);
+  await newHirePage.locator('input[name="newPassword"]').fill('Browser-Permanent-Password-2026!');
+  await newHirePage.locator('input[name="confirmPassword"]').fill('Browser-Permanent-Password-2026!');
+  await newHirePage.locator('#forcedPasswordForm button[type="submit"]').click();
+  await newHirePage.locator('#forcedPasswordForm').waitFor({ state: 'detached' });
+  await newHirePage.locator('#rolePill').filter({ hasText: 'STAFF' }).waitFor();
+  const newHireMe = await newHirePage.evaluate(async () => {
+    const response = await fetch('/api/auth/me');
+    return response.json();
+  });
+  assert.equal(newHireMe.user.mustChangePassword, false, 'Successful browser password rotation must clear the forced-change flag');
+  await newHirePage.locator('[data-page="finance"]').click();
+  await newHirePage.locator('#financeResultCount').waitFor();
+  await newHireContext.close();
+
   console.log('Finance browser tests: PASS');
-  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, payment-date range filter, payment-method filter, verified-only revenue report, separate pending/rejected values, method breakdown, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial.');
+  console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, payment-date range filter, payment-method filter, verified-only revenue report, separate pending/rejected values, method breakdown, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial, forced password-change screen and post-rotation module access.');
 } finally {
   if (browser) await browser.close();
   if (webServer) await new Promise(resolve => webServer.close(resolve));
