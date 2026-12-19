@@ -116,7 +116,9 @@ async function seed() {
     adminId: await makeUser('system.admin.test', 'System Admin Test', adminRole, finance),
     ownerId: await makeUser('institution.owner.test', 'Institution Owner Test', ownerRole, finance),
     otherStaffId: await makeUser('ict.staff.test', 'ICT Staff Test', staffRole, ict),
-    staffRoleId: staffRole
+    staffRoleId: staffRole,
+    hodRoleId: hodRole,
+    ictDepartmentId: ict
   };
 }
 
