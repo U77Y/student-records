@@ -63,11 +63,45 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
     );
     const grants = access.rows[0] ?? { role_codes: [], department_ids: [], permissions: [] };
 
-    await new Promise<void>((resolve, reject) => {
-      req.session.regenerate((error) => error ? reject(error) : resolve());
-    });
+    // Serialize logins per account so concurrent requests cannot exceed the
+    // five-session limit. Hold the advisory lock until the new session is saved.
+    const sessionClient = await pool.connect();
+    try {
+      await sessionClient.query('BEGIN');
+      await sessionClient.query('SELECT pg_advisory_xact_lock(hashtext($1))', [String(account.id)]);
+      await sessionClient.query(
+        "DELETE FROM user_sessions WHERE sess->'user'->>'id' = $1 AND expire <= NOW()",
+        [account.id]
+      );
+      const evicted = await sessionClient.query(
+        `WITH ranked AS (
+           SELECT sid, ROW_NUMBER() OVER (ORDER BY expire DESC, sid) AS position
+           FROM user_sessions
+           WHERE sess->'user'->>'id' = $1 AND expire > NOW()
+         ), removed AS (
+           DELETE FROM user_sessions s USING ranked r
+           WHERE s.sid = r.sid AND r.position > 4
+           RETURNING s.sid
+         )
+         SELECT COUNT(*)::int AS count FROM removed`,
+        [account.id]
+      );
+      if (evicted.rows[0].count > 0) {
+        await sessionClient.query(
+          `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+           VALUES ($1, $2, 'session.evicted', 'user', $2, $3::jsonb)`,
+          [account.institution_id, account.id, JSON.stringify({
+            reason: 'concurrent_session_limit', evictedCount: evicted.rows[0].count, maximumSessions: 5
+          })]
+        );
+      }
 
-    req.session.clientInfo = { userAgent: String(req.get('user-agent') || '').slice(0, 250) };
+      await new Promise<void>((resolve, reject) => {
+        req.session.regenerate((error) => error ? reject(error) : resolve());
+      });
+      req.session.authenticatedAt = Date.now();
+      req.session.lastActivityAt = req.session.authenticatedAt;
+      req.session.clientInfo = { userAgent: String(req.get('user-agent') || '').slice(0, 250) };
     req.session.user = {
       id: account.id,
       institutionId: account.institution_id,
@@ -79,9 +113,16 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
       mustChangePassword: account.must_change_password
     };
 
-    await new Promise<void>((resolve, reject) => {
-      req.session.save((error) => error ? reject(error) : resolve());
-    });
+      await new Promise<void>((resolve, reject) => {
+        req.session.save((error) => error ? reject(error) : resolve());
+      });
+      await sessionClient.query('COMMIT');
+    } catch (error) {
+      await sessionClient.query('ROLLBACK');
+      throw error;
+    } finally {
+      sessionClient.release();
+    }
 
     res.json({ user: req.session.user });
   } catch (error) {
