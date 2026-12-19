@@ -191,6 +191,28 @@ try {
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
   assert.equal(await staffPage.locator('#financePayments tbody tr').count(), 1, 'Date and method filters should return only the matching payment');
   assert.ok((await staffPage.locator('#financePayments').innerText()).includes('BROWSER-REF-001'));
+
+  const decimalStatuses = await staffPage.evaluate(async () => {
+    const payloads = [
+      { studentReference: 'BROWSER-CENTS-001', studentName: 'Browser Cents One', amount: 0.1, paymentMethod: 'other', paymentDate: '2026-12-19' },
+      { studentReference: 'BROWSER-CENTS-002', studentName: 'Browser Cents Two', amount: 0.2, paymentMethod: 'other', paymentDate: '2026-12-19' }
+    ];
+    const statuses = [];
+    for (const payload of payloads) {
+      const response = await fetch('/api/finance/payments', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+      statuses.push(response.status);
+    }
+    return statuses;
+  });
+  assert.deepEqual(decimalStatuses, [201, 201], 'Small decimal payments should be accepted');
+  await staffPage.locator('#financeDateFrom').fill('2026-12-19');
+  await staffPage.locator('#financeDateTo').fill('2026-12-19');
+  await staffPage.locator('#financeMethod').selectOption('other');
+  await staffPage.waitForFunction(() => document.querySelector('#financeReportPendingAmount')?.textContent.includes('0.30'));
+  assert.equal(await staffPage.locator('#financeReportPendingAmount').innerText(), 'TZS 0.30', 'Finance UI must display exact cents without floating-point rounding');
+  await staffPage.locator('#financeDateFrom').fill('2026-12-17');
+  await staffPage.locator('#financeDateTo').fill('2026-12-17');
+  await staffPage.locator('#financeMethod').selectOption('bank');
   await staffPage.waitForFunction(() => document.querySelector('#financeReportPendingAmount')?.textContent.includes('125,000'));
   await staffPage.waitForFunction(() => document.querySelector('#financeReportVerifiedRevenue')?.textContent.includes('0'));
   assert.ok((await staffPage.locator('#financeReportMethods').innerText()).toLowerCase().includes('bank'), 'Revenue report should show the selected payment method');
