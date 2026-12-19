@@ -6,6 +6,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import bcrypt from 'bcryptjs';
+import { makeTotp } from '../dist/src/mfa.js';
+
+const mfaEncryptionKey = 'abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789';
 import pg from 'pg';
 import { chromium } from 'playwright';
 
@@ -82,7 +85,8 @@ try {
       NODE_ENV: 'test',
       PORT: String(apiPort),
       APP_ORIGIN: webOrigin,
-      SESSION_SECRET: 'browser-test-session-secret-at-least-32-characters'
+      SESSION_SECRET: 'browser-test-session-secret-at-least-32-characters',
+      MFA_ENCRYPTION_KEY: mfaEncryptionKey
     },
     stdio: 'inherit'
   });
@@ -232,6 +236,26 @@ try {
   await staffPage.locator('#financeMethod').selectOption('');
   // The two decimal-precision regression payments are also pending, so the unfiltered pending count is now 54.
   await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 54' }).waitFor();
+
+  // Exercise the real account-security UI: re-authenticated enrollment, recovery codes and MFA login challenge.
+  await staffPage.locator('#securityBtn').click();
+  await staffPage.locator('.modal input[name="currentPassword"]').fill(password);
+  await staffPage.locator('.modal form button').click();
+  const mfaSecret = await staffPage.locator('.modal .notice b').innerText();
+  assert.match(mfaSecret, /^[A-Z2-7]{32}$/);
+  await staffPage.locator('.modal input[name="code"]').fill(makeTotp(mfaSecret));
+  await staffPage.locator('.modal form button').click();
+  await staffPage.locator('.modal ol li').first().waitFor();
+  assert.equal(await staffPage.locator('.modal ol li').count(), 10, 'MFA UI must display all ten one-time recovery codes');
+  await staffPage.locator('#mfaFinish').click();
+  await staffPage.locator('#logoutBtn').click();
+  await staffPage.locator('#loginUsername').fill('finance.browser.staff');
+  await staffPage.locator('#loginPassword').fill(password);
+  await staffPage.locator('#enterBtn').click();
+  await staffPage.locator('#mfaLoginField').waitFor({ state: 'visible' });
+  await staffPage.locator('#loginMfaCode').fill(makeTotp(mfaSecret));
+  await staffPage.locator('#enterBtn').click();
+  await staffPage.locator('#rolePill').filter({ hasText: 'STAFF' }).waitFor();
   await staffContext.close();
 
   const hodContext = await browser.newContext();
