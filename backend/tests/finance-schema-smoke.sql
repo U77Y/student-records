@@ -54,6 +54,15 @@ BEGIN
   IF to_regclass('public.password_reset_requests') IS NULL THEN
     RAISE EXCEPTION 'password_reset_requests table was not created';
   END IF;
+  IF to_regclass('public.user_password_history') IS NULL THEN
+    RAISE EXCEPTION 'user_password_history table was not created';
+  END IF;
+  IF to_regclass('public.idx_user_password_history_recent') IS NULL THEN
+    RAISE EXCEPTION 'user password history lookup index was not created';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'user_password_history_user_tenant_fk') THEN
+    RAISE EXCEPTION 'User password history tenant ownership constraint was not created';
+  END IF;
   IF to_regclass('public.idx_password_reset_one_pending_per_target') IS NULL THEN
     RAISE EXCEPTION 'one-pending-reset-per-account index was not created';
   END IF;
