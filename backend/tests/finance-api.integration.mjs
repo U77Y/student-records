@@ -245,6 +245,33 @@ try {
     'Staff request must reject a reviewer from another institution'
   );
 
+  // Identity and organization relationships must never cross institution boundaries.
+  await assert.rejects(
+    pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1,$2)', [fixtures.staffId, (await pool.query("SELECT id FROM roles WHERE institution_id = $1 AND code = 'staff'", [fixtures.foreignInstitution])).rows[0].id]),
+    (error) => error.code === '23503',
+    'User role assignment must reject a role owned by another institution'
+  );
+  await assert.rejects(
+    pool.query('INSERT INTO user_departments (user_id, department_id) VALUES ($1,$2)', [fixtures.staffId, fixtures.foreignFinance]),
+    (error) => error.code === '23503',
+    'User department assignment must reject a department owned by another institution'
+  );
+  await assert.rejects(
+    pool.query('INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1,$2,$3)', [fixtures.staffId, fixtures.hodRoleId, fixtures.foreignUserId]),
+    (error) => error.code === '23503',
+    'Role assignment must reject an assigner from another institution'
+  );
+  await assert.rejects(
+    pool.query('INSERT INTO user_departments (user_id, department_id, assigned_by) VALUES ($1,$2,$3)', [fixtures.staffId, fixtures.ictDepartmentId, fixtures.foreignUserId]),
+    (error) => error.code === '23503',
+    'Department assignment must reject an assigner from another institution'
+  );
+  await assert.rejects(
+    pool.query("INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type) VALUES ($1,$2,'cross_tenant.test','user')", [fixtures.institution, fixtures.foreignUserId]),
+    (error) => error.code === '23503',
+    'Audit log must reject an actor from another institution'
+  );
+
   const immutableAudit = (await pool.query(
     `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id)
      VALUES ($1,$2,'test.append_only','test','audit-immutability')
