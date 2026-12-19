@@ -396,7 +396,7 @@ authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
 authRouter.post('/mfa/disable', requireAuth, async (req, res, next) => {
   const parsed = z.object({
     currentPassword: z.string().min(1).max(200),
-    code: z.string().regex(/^\\d{6}$/)
+    code: z.string().regex(/^\d{6}$/)
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'INVALID_MFA_DISABLE_INPUT' });
   const actor = req.session.user!;
