@@ -64,6 +64,10 @@ The System Administrator can create departments, create HOD/staff accounts assig
 
 HOD accounts sign in through the same login page. The server-provided `hod` role routes them to the HOD workspace. It shows only departments assigned to that HOD and staff-account requests submitted by that HOD. A HOD can submit a staff request only for an assigned department; the request does not create an account. An institution administrator must approve or reject it and supply the initial password when approving. HODs cannot view other HODs' requests or approve their own requests.
 
+## Staff workspace
+
+Staff accounts sign in through the same authenticated login flow and receive a dedicated read-only workspace. The workspace displays the signed-in user's name, username, server-provided role code(s), authenticated session status and active department assignments returned by `GET /api/departments/mine`. It does not expose other users' records or enable student, finance, attendance, academic, timetable or other department operations. Those workflows must be discovered and approved before implementation.
+
 ## Owner dashboard
 
 The institution owner can view administrator accounts, create administrator accounts and review the latest administrator-registration audit events from the Owner Dashboard. Apply migration `003_owner_dashboard.sql`; existing owner sessions must sign out and sign back in to refresh permissions.
