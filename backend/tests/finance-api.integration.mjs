@@ -120,10 +120,11 @@ async function seed() {
   };
 }
 
-async function request(path, { method = 'GET', cookie, body } = {}) {
+async function request(path, { method = 'GET', cookie, body, omitOrigin = false } = {}) {
   const response = await fetch(origin + path, {
     method,
     headers: {
+      ...(!omitOrigin ? { Origin: origin } : {}),
       ...(cookie ? { Cookie: cookie } : {}),
       ...(body ? { 'Content-Type': 'application/json' } : {})
     },
@@ -158,6 +159,12 @@ async function waitForServer() {
 }
 
 try {
+  const missingOrigin = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'nobody', password: 'invalid' }, omitOrigin: true
+  });
+  assert.equal(missingOrigin.response.status, 403, 'State-changing requests without Origin must be rejected');
+  assert.equal(missingOrigin.data.error, 'ORIGIN_NOT_ALLOWED');
+
   const fixtures = await seed();
 
   // Database-level tenant integrity: a Finance payment cannot combine an
