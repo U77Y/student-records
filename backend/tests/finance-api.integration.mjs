@@ -923,7 +923,21 @@ try {
     method: 'POST', cookie: ownerCookie, body: { currentPassword: 'incorrect-password' }
   });
   assert.equal(mfaSetupWrongPassword.response.status, 400, 'MFA enrollment must require the current password');
-  const mfaSetup = await request('/api/auth/mfa/setup', { method: 'POST', cookie: ownerCookie, body: { currentPassword: password } });
+  const expiredMfaSetup = await request('/api/auth/mfa/setup', {
+    method: 'POST', cookie: ownerCookie, body: { currentPassword: password }
+  });
+  assert.equal(expiredMfaSetup.response.status, 200);
+  await pool.query(
+    "UPDATE users SET mfa_pending_secret_created_at = NOW() - INTERVAL '11 minutes' WHERE username = 'institution.owner.test'"
+  );
+  const expiredMfaConfirm = await request('/api/auth/mfa/confirm', {
+    method: 'POST', cookie: ownerCookie,
+    body: { currentPassword: password, code: makeTotp(expiredMfaSetup.data.secret) }
+  });
+  assert.equal(expiredMfaConfirm.response.status, 410, 'Pending MFA setup must expire after ten minutes');
+  const mfaSetup = await request('/api/auth/mfa/setup', {
+    method: 'POST', cookie: ownerCookie, body: { currentPassword: password }
+  });
   assert.equal(mfaSetup.response.status, 200, `MFA setup failed: ${JSON.stringify(mfaSetup.data)}`);
   assert.ok(mfaSetup.data.secret && mfaSetup.data.otpauthUri.startsWith('otpauth://totp/'));
   const encryptedPendingSecret = (await pool.query(
