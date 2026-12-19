@@ -675,6 +675,32 @@ try {
   assert.equal(resetTemporaryLogin.response.status, 401, 'Reset temporary password must stop working after the user chooses a permanent password');
 
   // Admin password reset is reserved to the Owner, not another Admin.
+  const adminReset = await request('/api/users/password-reset-requests', {
+    method: 'POST', cookie: adminCookie, body: { reason: 'Administrator password recovery' }
+  });
+  assert.equal(adminReset.response.status, 201);
+  const adminCannotReviewOwnLevel = await request(`/api/users/password-reset-requests/${adminReset.data.request.id}/review`, {
+    method: 'POST', cookie: adminCookie, body: { decision: 'approve', newPassword: 'New-Admin-Password-2026!' }
+  });
+  assert.equal(adminCannotReviewOwnLevel.response.status, 403, 'Admin must not approve administrator password resets');
+  const ownerApprovesAdmin = await request(`/api/users/password-reset-requests/${adminReset.data.request.id}/review`, {
+    method: 'POST', cookie: ownerCookie, body: { decision: 'approve', newPassword: 'New-Admin-Password-2026!' }
+  });
+  assert.equal(ownerApprovesAdmin.response.status, 200);
+  const adminOldSession = await request('/api/auth/me', { cookie: adminCookie });
+  assert.equal(adminOldSession.response.status, 401, 'Owner-approved admin reset must invalidate existing admin sessions');
+  const refreshedAdminCookie = await login('system.admin.test', 'New-Admin-Password-2026!');
+  const adminResetMe = await request('/api/auth/me', { cookie: refreshedAdminCookie });
+  assert.equal(adminResetMe.data.user.mustChangePassword, true);
+  const adminPermanentPassword = 'Admin-Permanent-Password-2026!';
+  const adminCompletesReset = await request('/api/auth/change-password', {
+    method: 'POST', cookie: refreshedAdminCookie,
+    body: { currentPassword: 'New-Admin-Password-2026!', newPassword: adminPermanentPassword }
+  });
+  assert.equal(adminCompletesReset.response.status, 200);
+  assert.equal((await request('/api/auth/me', { cookie: refreshedAdminCookie })).data.user.mustChangePassword, false);
+
+  // Owner-level MFA recovery: Admin recovery requests require Owner approval.
   const adminMfaSetup = await request('/api/auth/mfa/setup', {
     method: 'POST', cookie: refreshedAdminCookie, body: { currentPassword: adminPermanentPassword }
   });
@@ -717,30 +743,7 @@ try {
   assert.ok(!ownerRecoveryQueue.data.requests.some(item => item.target_username === 'institution.owner.test'),
     'Owner must not create a self-service MFA recovery request');
 
-  const adminReset = await request('/api/users/password-reset-requests', {
-    method: 'POST', cookie: adminCookie, body: { reason: 'Administrator password recovery' }
-  });
-  assert.equal(adminReset.response.status, 201);
-  const adminCannotReviewOwnLevel = await request(`/api/users/password-reset-requests/${adminReset.data.request.id}/review`, {
-    method: 'POST', cookie: adminCookie, body: { decision: 'approve', newPassword: 'New-Admin-Password-2026!' }
-  });
-  assert.equal(adminCannotReviewOwnLevel.response.status, 403, 'Admin must not approve administrator password resets');
-  const ownerApprovesAdmin = await request(`/api/users/password-reset-requests/${adminReset.data.request.id}/review`, {
-    method: 'POST', cookie: ownerCookie, body: { decision: 'approve', newPassword: 'New-Admin-Password-2026!' }
-  });
-  assert.equal(ownerApprovesAdmin.response.status, 200);
-  const adminOldSession = await request('/api/auth/me', { cookie: adminCookie });
-  assert.equal(adminOldSession.response.status, 401, 'Owner-approved admin reset must invalidate existing admin sessions');
-  const refreshedAdminCookie = await login('system.admin.test', 'New-Admin-Password-2026!');
-  const adminResetMe = await request('/api/auth/me', { cookie: refreshedAdminCookie });
-  assert.equal(adminResetMe.data.user.mustChangePassword, true);
-  const adminPermanentPassword = 'Admin-Permanent-Password-2026!';
-  const adminCompletesReset = await request('/api/auth/change-password', {
-    method: 'POST', cookie: refreshedAdminCookie,
-    body: { currentPassword: 'New-Admin-Password-2026!', newPassword: adminPermanentPassword }
-  });
-  assert.equal(adminCompletesReset.response.status, 200);
-  assert.equal((await request('/api/auth/me', { cookie: refreshedAdminCookie })).data.user.mustChangePassword, false);
+
   const adminResetTemporaryLogin = await request('/api/auth/login', { method: 'POST', body: { username: 'system.admin.test', password: 'New-Admin-Password-2026!' } });
   assert.equal(adminResetTemporaryLogin.response.status, 401);
 
