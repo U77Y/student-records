@@ -46,7 +46,7 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 1. Install Node.js 20+ and PostgreSQL.
 2. Create an empty database for the project.
 3. Copy `.env.example` to `.env` and set a strong random `SESSION_SECRET` (32+ characters), a dedicated random 32-byte `MFA_ENCRYPTION_KEY` (64 hex characters), and the correct `DATABASE_URL`. Keep the MFA key separate from the session secret and back it up securely; losing it makes enrolled authenticator secrets undecryptable. Generate it with `openssl rand -hex 32` and store it in the deployment secret manager.
-4. Apply migrations `001_initial_schema.sql` through `015_totp_replay_protection.sql` in numeric order to the database.
+4. Apply migrations `001_initial_schema.sql` through `016_identity_tenant_integrity.sql` in numeric order to the database. Migration 016 adds institution-scoped foreign keys for identity and audit relationships and stops if existing cross-institution references are detected.
 5. Run `npm install`, `npm run typecheck`, `npm run build`, then `npm start`.
 
 ## One-time initial owner bootstrap
@@ -84,7 +84,7 @@ No default owner, admin, password or public account-registration endpoint is pro
 
 ## System Administrator dashboard
 
-The System Administrator can create departments, create HOD/staff accounts assigned to a department, view the institution HOD/staff directory and review HOD staff-account requests. HOD requests are limited to the requester's assigned department. Apply migrations through `015_totp_replay_protection.sql`; existing administrator sessions must sign out and sign back in to refresh permissions. Department and staff data is served by the PostgreSQL API.
+The System Administrator can create departments, create HOD/staff accounts assigned to a department, view the institution HOD/staff directory and review HOD staff-account requests. HOD requests are limited to the requester's assigned department. Apply migrations through `016_identity_tenant_integrity.sql`; existing administrator sessions must sign out and sign back in to refresh permissions. Department and staff data is served by the PostgreSQL API.
 
 ## HOD workspace
 
@@ -96,9 +96,9 @@ Staff accounts sign in through the same authenticated login flow and receive a d
 
 ## Owner dashboard
 
-The institution owner can view administrator accounts, create administrator accounts and review the latest administrator-registration audit events from the Owner Dashboard. Apply migration `003_owner_dashboard.sql`; existing owner sessions must sign out and sign back in to refresh permissions.
+The institution owner can view administrator accounts, create administrator accounts and review the latest administrator-registration audit events from the Owner Dashboard. Apply migrations through `016_identity_tenant_integrity.sql`; existing owner sessions must sign out and sign back in to refresh permissions.
 
-## Not yet implemented
+## Backup and restore operations\n\nSee [the PostgreSQL backup and restore runbook](docs/backup-and-restore.md). It is an operational procedure draft, not an automated backup job. A production backup, off-site upload, secret-recovery test and isolated restore drill have not yet been performed.\n\n## Not yet implemented
 
 This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, campus scoping and production deployment controls remain outstanding. MFA enrollment, login enforcement, recovery-code handling and hierarchical lost-factor recovery are implemented with API/browser CI coverage. A full independent security review, operational recovery policy and production deployment controls remain outstanding. Login security enforces 30-minute inactivity expiry, 12-hour absolute session lifetime and a five-session per-account limit. Account provisioning, password recovery/rotation, account lifecycle, session management, audit viewing and the Finance payment register have automated CI coverage for syntax/typecheck/build, PostgreSQL migrations and API integration, tenant isolation, and Playwright browser workflows. Production deployment, operational monitoring, backup/restore drills and independent security review remain outstanding. The student and academic records remain browser-local prototype data; they are not backed by PostgreSQL. Authenticated Finance workspace users now use the PostgreSQL-backed payment register rather than the older local Finance prototype.
 
