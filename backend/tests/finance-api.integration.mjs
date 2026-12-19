@@ -289,6 +289,11 @@ try {
   const newHireBlocked = await request('/api/finance/payments', { cookie: newHireCookie });
   assert.equal(newHireBlocked.response.status, 403);
   assert.equal(newHireBlocked.data.error, 'PASSWORD_CHANGE_REQUIRED');
+  const samePasswordRejected = await request('/api/auth/change-password', {
+    method: 'POST', cookie: newHireCookie,
+    body: { currentPassword: initialStaffPassword, newPassword: initialStaffPassword }
+  });
+  assert.equal(samePasswordRejected.response.status, 400, 'New password must differ from current password');
   const wrongCurrentPassword = await request('/api/auth/change-password', {
     method: 'POST', cookie: newHireCookie,
     body: { currentPassword: 'Wrong-Initial-Password-2026!', newPassword: 'Permanent-Staff-Password-2026!' }
@@ -571,6 +576,9 @@ try {
   });
   assert.equal(staffCompletesReset.response.status, 200);
   assert.equal((await request('/api/auth/me', { cookie: newStaffCookie })).data.user.mustChangePassword, false);
+  const staffPasswordChangeAudit = await request('/api/users/audit-logs?q=password.changed', { cookie: adminCookie });
+  assert.equal(staffPasswordChangeAudit.response.status, 200);
+  assert.ok(staffPasswordChangeAudit.data.logs.some((item) => item.action === 'password.changed' && item.actor_username === 'finance.staff.test'), 'Admin audit view must include staff password-change events');
   const resetTemporaryLogin = await request('/api/auth/login', { method: 'POST', body: { username: 'finance.staff.test', password: resetPassword } });
   assert.equal(resetTemporaryLogin.response.status, 401, 'Reset temporary password must stop working after the user chooses a permanent password');
 
