@@ -7,7 +7,7 @@ import { pool } from '../db';
 import { findUserSessionByKey, listActiveUserSessions } from '../session-management';
 import { requireAuth } from '../middleware/auth';
 import { archivePasswordHash, passwordWasRecentlyUsed } from '../password-history';
-import { decryptMfaSecret, encryptMfaSecret, generateTotpSecret, makeOtpAuthUri, verifyTotp } from '../mfa';
+import { decryptMfaSecret, encryptMfaSecret, generateTotpSecret, makeOtpAuthUri, matchingTotpStep, verifyTotp } from '../mfa';
 
 export const authRouter = Router();
 
@@ -106,7 +106,7 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
     const result = await pool.query(
       `SELECT u.id, u.institution_id, u.username, u.full_name, u.password_hash,
               u.status, u.is_active, u.must_change_password,
-              u.mfa_enabled, u.mfa_secret_encrypted
+              u.mfa_enabled, u.mfa_secret_encrypted, u.mfa_last_totp_step
        FROM users u
        WHERE lower(u.username) = $1
        LIMIT 1`,
@@ -127,7 +127,22 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
       if (!suppliedCode) return res.status(401).json({ error: 'MFA_REQUIRED' });
       let mfaValid = false;
       if (/^\d{6}$/.test(suppliedCode) && account.mfa_secret_encrypted) {
-        mfaValid = verifyTotp(decryptMfaSecret(account.mfa_secret_encrypted), suppliedCode);
+        const matchedStep = matchingTotpStep(decryptMfaSecret(account.mfa_secret_encrypted), suppliedCode);
+        if (matchedStep !== null) {
+          const consumed = await pool.query(
+            `WITH accepted AS (
+               UPDATE users SET mfa_last_totp_step = $1
+               WHERE id = $2 AND institution_id = $3 AND mfa_enabled = TRUE
+                 AND (mfa_last_totp_step IS NULL OR mfa_last_totp_step < $1)
+               RETURNING id
+             )
+             INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+             SELECT $3, $2, 'mfa.totp_used', 'user', $4, '{}'::jsonb FROM accepted
+             RETURNING id`,
+            [matchedStep, account.id, account.institution_id, String(account.id)]
+          );
+          mfaValid = consumed.rowCount === 1;
+        }
       } else if (account.mfa_secret_encrypted && /^[A-Za-z0-9_-]{12,32}$/.test(suppliedCode)) {
         const recoveryClient = await pool.connect();
         try {
@@ -390,14 +405,15 @@ authRouter.post('/mfa/confirm', mfaSensitiveActionLimiter, requireAuth, async (r
       return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
     }
     const secret = decryptMfaSecret(result.rows[0].mfa_pending_secret_encrypted);
-    if (!verifyTotp(secret, parsed.data.code)) {
+    const matchedStep = matchingTotpStep(secret, parsed.data.code);
+    if (matchedStep === null) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'INVALID_MFA_CODE' });
     }
     const recoveryCodes = Array.from({ length: 10 }, () => randomBytes(9).toString('base64url'));
     await client.query(
-      'UPDATE users SET mfa_enabled = TRUE, mfa_secret_encrypted = mfa_pending_secret_encrypted, mfa_pending_secret_encrypted = NULL, mfa_pending_secret_created_at = NULL, mfa_enabled_at = NOW() WHERE id = $1 AND institution_id = $2',
-      [actor.id, actor.institutionId]
+      'UPDATE users SET mfa_enabled = TRUE, mfa_secret_encrypted = mfa_pending_secret_encrypted, mfa_pending_secret_encrypted = NULL, mfa_pending_secret_created_at = NULL, mfa_enabled_at = NOW(), mfa_last_totp_step = $3 WHERE id = $1 AND institution_id = $2',
+      [actor.id, actor.institutionId, matchedStep]
     );
     for (const code of recoveryCodes) {
       await client.query(
@@ -432,7 +448,7 @@ authRouter.post('/mfa/disable', mfaSensitiveActionLimiter, requireAuth, async (r
   try {
     await client.query('BEGIN');
     const result = await client.query(
-      'SELECT password_hash, mfa_secret_encrypted, mfa_enabled FROM users WHERE id = $1 AND institution_id = $2 FOR UPDATE',
+      'SELECT password_hash, mfa_secret_encrypted, mfa_enabled, mfa_last_totp_step FROM users WHERE id = $1 AND institution_id = $2 FOR UPDATE',
       [actor.id, actor.institutionId]
     );
     if (!result.rowCount || !result.rows[0].mfa_enabled) {
@@ -445,7 +461,8 @@ authRouter.post('/mfa/disable', mfaSensitiveActionLimiter, requireAuth, async (r
     }
     let factorValid = false;
     if (/^\d{6}$/.test(parsed.data.code)) {
-      factorValid = verifyTotp(decryptMfaSecret(result.rows[0].mfa_secret_encrypted), parsed.data.code);
+      const matchedStep = matchingTotpStep(decryptMfaSecret(result.rows[0].mfa_secret_encrypted), parsed.data.code);
+      factorValid = matchedStep !== null && (result.rows[0].mfa_last_totp_step === null || matchedStep > Number(result.rows[0].mfa_last_totp_step));
     } else if (/^[A-Za-z0-9_-]{12,32}$/.test(parsed.data.code)) {
       const recoveryRows = await client.query(
         'SELECT id, code_hash FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2 AND used_at IS NULL ORDER BY id FOR UPDATE',
@@ -473,7 +490,7 @@ authRouter.post('/mfa/disable', mfaSensitiveActionLimiter, requireAuth, async (r
       return res.status(400).json({ error: 'INVALID_MFA_CODE' });
     }
     await client.query(
-      'UPDATE users SET mfa_enabled = FALSE, mfa_secret_encrypted = NULL, mfa_pending_secret_encrypted = NULL, mfa_pending_secret_created_at = NULL, mfa_enabled_at = NULL, updated_at = NOW() WHERE id = $1 AND institution_id = $2',
+      'UPDATE users SET mfa_enabled = FALSE, mfa_secret_encrypted = NULL, mfa_pending_secret_encrypted = NULL, mfa_pending_secret_created_at = NULL, mfa_enabled_at = NULL, mfa_last_totp_step = NULL, updated_at = NOW() WHERE id = $1 AND institution_id = $2',
       [actor.id, actor.institutionId]
     );
     await client.query('DELETE FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2', [actor.id, actor.institutionId]);
