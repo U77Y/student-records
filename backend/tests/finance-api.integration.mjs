@@ -50,9 +50,9 @@ async function seed() {
   )).rows[0].id;
 
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create','mfa.reset.review_staff','mfa.reset.review_admin')"
   );
-  assert.equal(grants.rows.length, 13, 'Finance, password reset, account lifecycle, audit, session and provisioning permissions must exist after migrations');
+  assert.equal(grants.rows.length, 15, 'Finance, password reset, account lifecycle, audit, session, provisioning and MFA recovery permissions must exist after migrations');
   for (const grant of grants.rows) {
     if (grant.code === 'finance.payments.read' || grant.code === 'finance.payments.create' || grant.code === 'password_reset.request') {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
@@ -60,10 +60,10 @@ async function seed() {
     if (['finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
     }
-    if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff','audit.logs.read_staff','sessions.manage_staff','staff.create'].includes(grant.code)) {
+    if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff','audit.logs.read_staff','sessions.manage_staff','staff.create','mfa.reset.review_staff'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRole, grant.id]);
     }
-    if (['password_reset.request','password_reset.review_admin','accounts.status.manage_admin','audit.logs.read_all','sessions.manage_admin'].includes(grant.code)) {
+    if (['password_reset.request','password_reset.review_admin','accounts.status.manage_admin','audit.logs.read_all','sessions.manage_admin','mfa.reset.review_admin'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ownerRole, grant.id]);
     }
   }
