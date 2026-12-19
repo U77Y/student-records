@@ -974,6 +974,12 @@ try {
     method: 'POST', body: { username: 'institution.owner.test', password: password, mfaCode: mfaConfirm.data.recoveryCodes[0] }
   });
   assert.equal(recoveryLogin.response.status, 200, 'An unused recovery code must allow login');
+  const concurrentRecoveryAttempts = await Promise.all([1, 2].map(() => request('/api/auth/login', {
+    method: 'POST',
+    body: { username: 'institution.owner.test', password, mfaCode: mfaConfirm.data.recoveryCodes[2] }
+  })));
+  assert.deepEqual(concurrentRecoveryAttempts.map(result => result.response.status).sort(), [200, 401],
+    'Concurrent use of the same recovery code must create exactly one successful login');
   const reusedRecoveryLogin = await request('/api/auth/login', {
     method: 'POST', body: { username: 'institution.owner.test', password: password, mfaCode: mfaConfirm.data.recoveryCodes[0] }
   });
