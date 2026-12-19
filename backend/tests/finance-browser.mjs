@@ -293,7 +293,7 @@ try {
   await adminPage.locator('.modal').filter({ hasText: 'finance.browser.staff' }).waitFor();
   adminPage.on('dialog', dialog => dialog.accept());
   await adminPage.locator('[data-mfa-approve]').click();
-  await adminPage.locator('#toastRoot').filter({ hasText: 'approved' }).waitFor();
+  await adminPage.locator('.modal').filter({ hasText: 'No pending MFA recovery requests' }).waitFor();
   await adminContext.close();
 
   const hodContext = await browser.newContext();
