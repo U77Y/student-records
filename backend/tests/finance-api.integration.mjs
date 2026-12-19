@@ -817,7 +817,8 @@ try {
     'Concurrent login transactions must not exceed the five-session limit');
 
   // MFA enrollment, encrypted TOTP login enforcement, and single-use recovery codes.
-  const mfaSetup = await request('/api/auth/mfa/setup', { method: 'POST', cookie: ownerCookie });
+  assert.equal(makeTotp('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ', 59000), '287082', 'TOTP implementation must match RFC 6238 SHA-1 test vector');
+  const mfaSetup = await request('/api/auth/mfa/setup', { method: 'POST', cookie: ownerCookie, body: { currentPassword: password } });
   assert.equal(mfaSetup.response.status, 200, `MFA setup failed: ${JSON.stringify(mfaSetup.data)}`);
   assert.ok(mfaSetup.data.secret && mfaSetup.data.otpauthUri.startsWith('otpauth://totp/'));
   const mfaConfirm = await request('/api/auth/mfa/confirm', {
@@ -833,7 +834,7 @@ try {
   assert.equal(ownerWithoutMfa.response.status, 401);
   assert.equal(ownerWithoutMfa.data.error, 'MFA_REQUIRED', 'Enabled MFA must be required at login');
   const ownerBadMfa = await request('/api/auth/login', {
-    method: 'POST', body: { username: 'institution.owner.test', password: password, mfaCode: '000000' }
+    method: 'POST', body: { username: 'institution.owner.test', password: password, mfaCode: makeTotp(mfaSetup.data.secret, Date.now() - 120000) }
   });
   assert.equal(ownerBadMfa.response.status, 401);
   assert.equal(ownerBadMfa.data.error, 'INVALID_MFA_CODE');
