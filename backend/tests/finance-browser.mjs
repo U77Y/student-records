@@ -324,6 +324,8 @@ try {
   assert.equal(newHireMe.user.mustChangePassword, false, 'Successful browser password rotation must clear the forced-change flag');
   await newHirePage.locator('[data-page="finance"]').click();
   await newHirePage.locator('#financeResultCount').waitFor();
+  await newHirePage.waitForLoadState('networkidle');
+  await newHirePage.unrouteAll({ behavior: 'wait' });
   await newHireContext.close();
 
   console.log('Finance browser tests: PASS');
