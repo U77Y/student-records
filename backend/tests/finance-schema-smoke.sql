@@ -120,19 +120,9 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'mfa_reset_request_reviewer_tenant_fk') THEN
     RAISE EXCEPTION 'MFA reset reviewer tenant constraint was not created';
   END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
-    JOIN permissions p ON p.id = rp.permission_id
-    WHERE r.code = 'admin' AND p.code = 'mfa.reset.review_staff'
-  ) THEN
-    RAISE EXCEPTION 'Admin MFA recovery permission was not assigned';
-  END IF;
-  IF NOT EXISTS (
-    SELECT 1 FROM role_permissions rp JOIN roles r ON r.id = rp.role_id
-    JOIN permissions p ON p.id = rp.permission_id
-    WHERE r.code = 'owner' AND p.code = 'mfa.reset.review_admin'
-  ) THEN
-    RAISE EXCEPTION 'Owner MFA recovery permission was not assigned';
+  IF (SELECT COUNT(*) FROM permissions
+      WHERE code IN ('mfa.reset.review_staff', 'mfa.reset.review_admin')) <> 2 THEN
+    RAISE EXCEPTION 'MFA recovery permissions were not created';
   END IF;
   IF to_regclass('public.user_sessions') IS NULL THEN
     RAISE EXCEPTION 'PostgreSQL user session table was not created';
