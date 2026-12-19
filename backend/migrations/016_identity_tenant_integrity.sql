@@ -34,6 +34,21 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Cross-institution user_departments assigners exist; reconcile them before migration 016';
   END IF;
+  IF EXISTS (
+    SELECT 1 FROM departments d JOIN users u ON u.id = d.created_by
+    WHERE d.institution_id <> u.institution_id
+  ) OR EXISTS (
+    SELECT 1 FROM users target JOIN users actor ON actor.id = target.created_by
+    WHERE target.institution_id <> actor.institution_id
+  ) OR EXISTS (
+    SELECT 1 FROM users target JOIN users actor ON actor.id = target.approved_by
+    WHERE target.institution_id <> actor.institution_id
+  ) OR EXISTS (
+    SELECT 1 FROM audit_logs a JOIN users actor ON actor.id = a.actor_user_id
+    WHERE a.institution_id <> actor.institution_id
+  ) THEN
+    RAISE EXCEPTION 'Cross-institution creator, approver, or audit actor references exist; reconcile them before migration 016';
+  END IF;
 END;
 $$;
 
