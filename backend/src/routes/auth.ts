@@ -21,6 +21,14 @@ const loginLimiter = rateLimit({
 
 const dummyPasswordHash = bcrypt.hashSync(randomBytes(32).toString('hex'), 12);
 
+const mfaSensitiveActionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: process.env.NODE_ENV === 'test' ? 50 : 5,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'MFA_ACTION_RATE_LIMITED' }
+});
+
 const mfaRecoveryRequestLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   limit: process.env.NODE_ENV === 'test' ? 50 : 3,
@@ -321,7 +329,7 @@ authRouter.get('/mfa/status', requireAuth, async (req, res, next) => {
 
 const mfaCodeSchema = z.object({ code: z.string().regex(/^\d{6}$/), currentPassword: z.string().min(1).max(200) });
 
-authRouter.post('/mfa/setup', requireAuth, async (req, res, next) => {
+authRouter.post('/mfa/setup', mfaSensitiveActionLimiter, requireAuth, async (req, res, next) => {
   const parsed = z.object({ currentPassword: z.string().min(1).max(200) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'CURRENT_PASSWORD_REQUIRED' });
   try {
@@ -348,7 +356,7 @@ authRouter.post('/mfa/setup', requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
+authRouter.post('/mfa/confirm', mfaSensitiveActionLimiter, requireAuth, async (req, res, next) => {
   const parsed = mfaCodeSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'INVALID_MFA_CODE' });
   const actor = req.session.user!;
@@ -413,7 +421,7 @@ authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
   } finally { client.release(); }
 });
 
-authRouter.post('/mfa/disable', requireAuth, async (req, res, next) => {
+authRouter.post('/mfa/disable', mfaSensitiveActionLimiter, requireAuth, async (req, res, next) => {
   const parsed = z.object({
     currentPassword: z.string().min(1).max(200),
     code: z.string().min(6).max(32)
