@@ -67,6 +67,7 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
       req.session.regenerate((error) => error ? reject(error) : resolve());
     });
 
+    req.session.clientInfo = { userAgent: String(req.get('user-agent') || '').slice(0, 250) };
     req.session.user = {
       id: account.id,
       institutionId: account.institution_id,
