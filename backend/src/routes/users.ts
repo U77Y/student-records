@@ -525,7 +525,7 @@ usersRouter.post('/mfa-reset-requests/:requestId/review', requireAuth, async (re
       await client.query(
         `UPDATE users
          SET mfa_enabled = FALSE, mfa_secret_encrypted = NULL,
-             mfa_pending_secret_encrypted = NULL, mfa_pending_secret_created_at = NULL, mfa_enabled_at = NULL,
+             mfa_pending_secret_encrypted = NULL, mfa_pending_secret_created_at = NULL, mfa_enabled_at = NULL, mfa_last_totp_step = NULL,
              updated_at = NOW()
          WHERE id = $1 AND institution_id = $2`,
         [recovery.target_user_id, actor.institutionId]
@@ -754,7 +754,7 @@ usersRouter.get('/audit-logs', requireAuth, async (req, res, next) => {
            OR (a.action = 'account.created' AND a.details->>'roleCode' IN ('hod', 'staff'))
            OR (a.action IN ('account.suspended', 'account.reactivated') AND a.details->>'roleCode' IN ('hod', 'staff'))
            OR (a.action IN ('password_reset.approved', 'password_reset.rejected', 'mfa.recovery_approved', 'mfa.recovery_rejected') AND a.details->>'targetRole' IN ('hod', 'staff'))
-           OR (a.action IN ('mfa.enabled', 'mfa.disabled', 'mfa.recovery_requested', 'mfa.recovery_code_used') AND EXISTS (
+           OR (a.action IN ('mfa.enabled', 'mfa.disabled', 'mfa.recovery_requested', 'mfa.recovery_code_used', 'mfa.totp_used') AND EXISTS (
              SELECT 1 FROM user_roles mfa_ur
              JOIN roles mfa_role ON mfa_role.id = mfa_ur.role_id
                AND mfa_role.institution_id = a.institution_id
