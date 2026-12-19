@@ -25,7 +25,7 @@ Before real student or staff data is entered, NEMAHAI must approve:
 
 ## 3. Create an encrypted logical backup
 
-Run from a secured administration host with PostgreSQL client tools installed. Set PGHOST, PGPORT, PGDATABASE and PGUSER, and obtain the password through the approved secret mechanism (prefer PGPASSFILE with restrictive permissions; do not type the password into the command).
+Run from a secured administration host with PostgreSQL client tools installed. Use an encrypted temporary filesystem or encrypted volume for BACKUP_DIR; do not stage plaintext dumps on an unencrypted disk. Set PGHOST, PGPORT, PGDATABASE and PGUSER, and obtain the password through the approved secret mechanism (prefer PGPASSFILE with restrictive permissions; do not type the password into the command).
 
 Example using a custom-format dump and age public-key encryption:
 
@@ -51,7 +51,7 @@ sha256sum "$ENCRYPTED" > "$ENCRYPTED.sha256"
 shred -u "$DUMP"
 ~~~
 
-The example assumes age and an approved recipient key are already configured. Protect the corresponding private identity separately. If the institution selects another encryption tool, document and test that tool before use.
+The example assumes age and an approved recipient key are already configured. Protect the corresponding private identity separately. The rm command removes the temporary file but is not guaranteed secure erasure on SSDs, snapshots or copy-on-write filesystems; that is why the staging volume must be encrypted and its lifecycle controlled. If the institution selects another encryption tool, document and test that tool before use.
 
 Record the timestamp, database identifier, operator, dump size, checksum, encryption-key identifier (not the key), and backup outcome in a restricted backup log. Do not record secrets or student information in the log.
 
