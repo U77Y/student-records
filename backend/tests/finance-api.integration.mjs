@@ -785,7 +785,9 @@ try {
     5,
     'Concurrent logins must leave exactly five usable sessions'
   );
-  const concurrentSessionList = await request('/api/auth/sessions', { cookie: concurrentCookies[7] });
+  const validConcurrentIndex = concurrentChecks.findIndex((result) => result.response.status === 200);
+  assert.notEqual(validConcurrentIndex, -1, 'At least one concurrent login must remain active');
+  const concurrentSessionList = await request('/api/auth/sessions', { cookie: concurrentCookies[validConcurrentIndex] });
   assert.equal(concurrentSessionList.response.status, 200);
   assert.equal(concurrentSessionList.data.total, 5,
     'Concurrent login transactions must not exceed the five-session limit');
