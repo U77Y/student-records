@@ -740,14 +740,6 @@ try {
     method: 'POST', body: { username: 'system.admin.test', password: adminPermanentPassword }
   });
   assert.equal(adminAfterMfaRecovery.response.status, 200, 'Owner-approved Admin MFA recovery must restore password login');
-  const ownerRecoveryAttempt = await request('/api/auth/mfa/recovery-request', {
-    method: 'POST',
-    body: { username: 'institution.owner.test', password, reason: 'Owner recovery must use approved out-of-band procedure' }
-  });
-  assert.equal(ownerRecoveryAttempt.response.status, 202);
-  const ownerRecoveryQueue = await request('/api/users/mfa-reset-requests', { cookie: ownerCookie });
-  assert.ok(!ownerRecoveryQueue.data.requests.some(item => item.target_username === 'institution.owner.test'),
-    'Owner must not create a self-service MFA recovery request');
   const adminPostRecoveryCookie = await login('system.admin.test', adminPermanentPassword);
 
 
@@ -955,6 +947,15 @@ try {
   const mfaStatusAfter = await request('/api/auth/mfa/status', { cookie: ownerCookie });
   assert.equal(mfaStatusAfter.data.enabled, true);
   assert.equal(mfaStatusAfter.data.recoveryCodesRemaining, 10);
+  const ownerRecoveryAttempt = await request('/api/auth/mfa/recovery-request', {
+    method: 'POST',
+    body: { username: 'institution.owner.test', password, reason: 'Owner recovery must use approved out-of-band procedure' }
+  });
+  assert.equal(ownerRecoveryAttempt.response.status, 202);
+  const ownerRecoveryQueue = await request('/api/users/mfa-reset-requests', { cookie: ownerCookie });
+  assert.ok(!ownerRecoveryQueue.data.requests.some(item => item.target_username === 'institution.owner.test'),
+    'Owner must not create a self-service MFA recovery request');
+
   const ownerWithoutMfa = await request('/api/auth/login', {
     method: 'POST', body: { username: 'institution.owner.test', password: password }
   });
