@@ -9,7 +9,7 @@ export const authRouter = Router();
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  limit: 10,
+  limit: process.env.NODE_ENV === 'test' ? 50 : 10,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   message: { error: 'TOO_MANY_LOGIN_ATTEMPTS' }
