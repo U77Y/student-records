@@ -70,8 +70,8 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
             mfaValid = consumed.rowCount === 1;
             if (mfaValid) {
               await pool.query(
-                "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.recovery_code_used','user',$2,'{}'::jsonb)",
-                [account.institution_id, account.id]
+                "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.recovery_code_used','user',$3,'{}'::jsonb)",
+                [account.institution_id, account.id, String(account.id)]
               );
             }
             break;
@@ -312,8 +312,8 @@ authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
       );
     }
     await client.query(
-      "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.enabled','user',$2,'{}'::jsonb)",
-      [actor.institutionId, actor.id]
+      "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.enabled','user',$3,'{}'::jsonb)",
+      [actor.institutionId, actor.id, String(actor.id)]
     );
     await client.query('COMMIT');
     res.json({ enabled: true, recoveryCodes, warning: 'Save these recovery codes now. They are displayed once and cannot be retrieved again.' });
@@ -349,8 +349,8 @@ authRouter.post('/mfa/disable', requireAuth, async (req, res, next) => {
     );
     await pool.query('DELETE FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2', [actor.id, actor.institutionId]);
     await pool.query(
-      "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.disabled','user',$2,'{}'::jsonb)",
-      [actor.institutionId, actor.id]
+      "INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details) VALUES ($1,$2,'mfa.disabled','user',$3,'{}'::jsonb)",
+      [actor.institutionId, actor.id, String(actor.id)]
     );
     res.json({ disabled: true });
   } catch (error) { next(error); }
