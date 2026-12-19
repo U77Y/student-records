@@ -234,13 +234,18 @@ authRouter.post('/change-password', requireAuth, async (req, res, next) => {
 const mfaCodeSchema = z.object({ code: z.string().regex(/^\\d{6}$/) });
 
 authRouter.post('/mfa/setup', requireAuth, async (req, res, next) => {
+  const parsed = z.object({ currentPassword: z.string().min(1).max(200) }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'CURRENT_PASSWORD_REQUIRED' });
   try {
     const actor = req.session.user!;
     const account = await pool.query(
-      'SELECT mfa_enabled FROM users WHERE id = $1 AND institution_id = $2',
+      'SELECT password_hash, mfa_enabled FROM users WHERE id = $1 AND institution_id = $2',
       [actor.id, actor.institutionId]
     );
     if (!account.rowCount) return res.status(404).json({ error: 'ACCOUNT_NOT_FOUND' });
+    if (!(await bcrypt.compare(parsed.data.currentPassword, account.rows[0].password_hash))) {
+      return res.status(400).json({ error: 'CURRENT_PASSWORD_INCORRECT' });
+    }
     if (account.rows[0].mfa_enabled) return res.status(409).json({ error: 'MFA_ALREADY_ENABLED' });
     const secret = generateTotpSecret();
     await pool.query(
