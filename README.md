@@ -51,6 +51,7 @@ These documents collect institutional decisions before additional workflows are 
 - [Deployment Architecture, Infrastructure & Hosting discovery checklist](docs/NEMAHAI_DEPLOYMENT_ARCHITECTURE_INFRASTRUCTURE_HOSTING_DISCOVERY_CHECKLIST.md)
 - [System Operations, Maintenance, Support & Incident Management discovery checklist](docs/NEMAHAI_SYSTEM_OPERATIONS_MAINTENANCE_SUPPORT_INCIDENT_DISCOVERY_CHECKLIST.md)
 - [Department-based user management and RBAC baseline](docs/NEMAHAI_DEPARTMENT_USER_MANAGEMENT_RBAC.md)
+- [Institutional Governance, Project Management & Requirements Traceability discovery checklist](docs/NEMAHAI_INSTITUTIONAL_GOVERNANCE_PROJECT_REQUIREMENTS_TRACEABILITY_DISCOVERY_CHECKLIST.md)
 - [Backup and restore runbook draft](backend/docs/backup-and-restore.md)
 
 ## Important limitations — NOT production-ready
