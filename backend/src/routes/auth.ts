@@ -337,7 +337,7 @@ authRouter.post('/mfa/setup', requireAuth, async (req, res, next) => {
     if (account.rows[0].mfa_enabled) return res.status(409).json({ error: 'MFA_ALREADY_ENABLED' });
     const secret = generateTotpSecret();
     await pool.query(
-      'UPDATE users SET mfa_pending_secret_encrypted = $1 WHERE id = $2 AND institution_id = $3',
+      'UPDATE users SET mfa_pending_secret_encrypted = $1, mfa_pending_secret_created_at = NOW() WHERE id = $2 AND institution_id = $3',
       [encryptMfaSecret(secret), actor.id, actor.institutionId]
     );
     res.json({
@@ -356,7 +356,7 @@ authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
   try {
     await client.query('BEGIN');
     const result = await client.query(
-      'SELECT mfa_pending_secret_encrypted, mfa_enabled, password_hash FROM users WHERE id = $1 AND institution_id = $2 FOR UPDATE',
+      'SELECT mfa_pending_secret_encrypted, mfa_pending_secret_created_at, mfa_enabled, password_hash FROM users WHERE id = $1 AND institution_id = $2 FOR UPDATE',
       [actor.id, actor.institutionId]
     );
     if (!result.rowCount || !result.rows[0].mfa_pending_secret_encrypted) {
@@ -366,6 +366,16 @@ authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
     if (result.rows[0].mfa_enabled) {
       await client.query('ROLLBACK');
       return res.status(409).json({ error: 'MFA_ALREADY_ENABLED' });
+    }
+    const pendingCreatedAt = result.rows[0].mfa_pending_secret_created_at
+      ? new Date(result.rows[0].mfa_pending_secret_created_at).getTime() : 0;
+    if (!pendingCreatedAt || Date.now() - pendingCreatedAt > 10 * 60 * 1000 || pendingCreatedAt > Date.now() + 60 * 1000) {
+      await client.query(
+        'UPDATE users SET mfa_pending_secret_encrypted = NULL, mfa_pending_secret_created_at = NULL WHERE id = $1 AND institution_id = $2',
+        [actor.id, actor.institutionId]
+      );
+      await client.query('COMMIT');
+      return res.status(410).json({ error: 'MFA_SETUP_EXPIRED' });
     }
     if (!(await bcrypt.compare(parsed.data.currentPassword, result.rows[0].password_hash))) {
       await client.query('ROLLBACK');
@@ -378,7 +388,7 @@ authRouter.post('/mfa/confirm', requireAuth, async (req, res, next) => {
     }
     const recoveryCodes = Array.from({ length: 10 }, () => randomBytes(9).toString('base64url'));
     await client.query(
-      'UPDATE users SET mfa_enabled = TRUE, mfa_secret_encrypted = mfa_pending_secret_encrypted, mfa_pending_secret_encrypted = NULL, mfa_enabled_at = NOW() WHERE id = $1 AND institution_id = $2',
+      'UPDATE users SET mfa_enabled = TRUE, mfa_secret_encrypted = mfa_pending_secret_encrypted, mfa_pending_secret_encrypted = NULL, mfa_pending_secret_created_at = NULL, mfa_enabled_at = NOW() WHERE id = $1 AND institution_id = $2',
       [actor.id, actor.institutionId]
     );
     for (const code of recoveryCodes) {
@@ -455,7 +465,7 @@ authRouter.post('/mfa/disable', requireAuth, async (req, res, next) => {
       return res.status(400).json({ error: 'INVALID_MFA_CODE' });
     }
     await client.query(
-      'UPDATE users SET mfa_enabled = FALSE, mfa_secret_encrypted = NULL, mfa_pending_secret_encrypted = NULL, mfa_enabled_at = NULL, updated_at = NOW() WHERE id = $1 AND institution_id = $2',
+      'UPDATE users SET mfa_enabled = FALSE, mfa_secret_encrypted = NULL, mfa_pending_secret_encrypted = NULL, mfa_pending_secret_created_at = NULL, mfa_enabled_at = NULL, updated_at = NOW() WHERE id = $1 AND institution_id = $2',
       [actor.id, actor.institutionId]
     );
     await client.query('DELETE FROM user_mfa_recovery_codes WHERE user_id = $1 AND institution_id = $2', [actor.id, actor.institutionId]);
