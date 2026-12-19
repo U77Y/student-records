@@ -242,7 +242,7 @@ async function openSecuritySettings(){
       openModal('Add authenticator',
        '<p>In your authenticator app, add an account using this setup key:</p><p class="notice" style="font-size:15px;word-break:break-all"><b>'+esc(setup.secret)+'</b></p><p class="muted">Account URI (manual setup):</p><p class="info" style="word-break:break-all">'+esc(setup.otpauthUri)+'</p><form><div class="field"><label>Current password (confirm identity)</label><input name="currentPassword" type="password" autocomplete="current-password" required></div><div class="field"><label>Six-digit code from the app</label><input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></div><button class="btn primary">Verify and enable MFA</button></form>',
        async confirm=>{try{
-         confirm.currentPassword=$('#mfaConfirmPassword')?.value||confirm.currentPassword;const result=await api('/auth/mfa/confirm',{method:'POST',body:JSON.stringify(confirm)});
+         const result=await api('/auth/mfa/confirm',{method:'POST',body:JSON.stringify(confirm)});
          const codes=result.recoveryCodes.map(code=>'<li><code>'+esc(code)+'</code></li>').join('');
          openModal('Save your recovery codes',
           '<div class="notice"><b>Important:</b> Save these ten codes somewhere secure and offline. Each code works once. They will not be shown again.</div><ol>'+codes+'</ol><p class="muted">Do not share these codes. If you lose your authenticator and all recovery codes, account recovery will require an administrator-approved process.</p><button class="btn primary" id="mfaFinish">I have saved the codes</button>',
