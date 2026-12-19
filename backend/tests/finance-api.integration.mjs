@@ -862,12 +862,12 @@ try {
        AND permission_id = (SELECT id FROM permissions WHERE code = 'finance.payments.read')`,
     [fixtures.staffRoleId]
   );
-  const revokedPermission = await request('/api/finance/payments', { cookie: newStaffCookie });
+  const revokedPermission = await request('/api/finance/payments', { cookie: staffAfterMfaRecoveryCookie });
   assert.equal(revokedPermission.response.status, 403, 'Permission revocation must take effect for an existing session');
 
   // Account suspension must invalidate an already-authenticated session.
   await pool.query("UPDATE users SET status = 'suspended', is_active = FALSE WHERE id = $1", [fixtures.staffId]);
-  const suspendedSession = await request('/api/finance/payments', { cookie: newStaffCookie });
+  const suspendedSession = await request('/api/finance/payments', { cookie: staffAfterMfaRecoveryCookie });
   assert.equal(suspendedSession.response.status, 401, 'Suspending an account must invalidate its existing session');
 
   // Session security policy: five concurrent sessions, 30-minute idle timeout,
