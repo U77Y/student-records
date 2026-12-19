@@ -125,8 +125,8 @@ async function main() {
       );
     }
     await client.query(
-      'INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1, $2, $1)',
-      [user.id, roleId]
+      'INSERT INTO user_roles (user_id, role_id, institution_id, assigned_by) VALUES ($1, $2, $3, $1)',
+      [user.id, roleId, institutionId]
     );
     await client.query(
       `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
