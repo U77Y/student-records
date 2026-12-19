@@ -306,3 +306,140 @@ usersRouter.post('/staff-requests/:requestId/review', requireAuth, requirePermis
     next(error);
   } finally { client.release(); }
 });
+
+
+// Password reset requests are self-service requests; the requester cannot set a new password.
+const passwordResetRequestSchema = z.object({
+  reason: z.string().trim().min(5).max(500)
+});
+usersRouter.post('/password-reset-requests', requireAuth, requirePermission('password_reset.request'), async (req, res, next) => {
+  const parsed = passwordResetRequestSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_PASSWORD_RESET_REQUEST' });
+  const actor = req.session.user!;
+  try {
+    const result = await pool.query(
+      `INSERT INTO password_reset_requests (institution_id, requested_by, target_user_id, reason)
+       VALUES ($1, $2, $2, $3)
+       RETURNING id, reason, status, created_at`,
+      [actor.institutionId, actor.id, parsed.data.reason]
+    );
+    await pool.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1, $2, 'password_reset.requested', 'password_reset_request', $3, $4::jsonb)`,
+      [actor.institutionId, actor.id, result.rows[0].id, JSON.stringify({ targetUserId: actor.id })]
+    );
+    res.status(201).json({ request: result.rows[0] });
+  } catch (error: any) {
+    if (error.code === '23505') return res.status(409).json({ error: 'PASSWORD_RESET_ALREADY_PENDING' });
+    next(error);
+  }
+});
+
+// Owner sees admin reset requests; Admin sees HOD/staff requests. No cross-level access.
+usersRouter.get('/password-reset-requests', requireAuth, async (req, res, next) => {
+  const actor = req.session.user!;
+  const allowedRoles: string[] = [];
+  if (actor.roleCodes.includes('owner') && actor.permissions.includes('password_reset.review_admin')) {
+    allowedRoles.push('admin');
+  }
+  if (actor.roleCodes.includes('admin') && actor.permissions.includes('password_reset.review_staff')) {
+    allowedRoles.push('hod', 'staff');
+  }
+  if (!allowedRoles.length) return res.status(403).json({ error: 'INSUFFICIENT_PERMISSION' });
+  try {
+    const result = await pool.query(
+      `SELECT pr.id, pr.reason, pr.status, pr.created_at,
+              target.id AS target_user_id, target.username AS target_username,
+              target.full_name AS target_full_name, target_role.code AS target_role,
+              requester.full_name AS requester_name
+       FROM password_reset_requests pr
+       JOIN users target ON target.id = pr.target_user_id AND target.institution_id = pr.institution_id
+       JOIN user_roles target_ur ON target_ur.user_id = target.id
+       JOIN roles target_role ON target_role.id = target_ur.role_id
+         AND target_role.institution_id = target.institution_id
+       JOIN users requester ON requester.id = pr.requested_by
+         AND requester.institution_id = pr.institution_id
+       WHERE pr.institution_id = $1
+         AND pr.status = 'pending'
+         AND target_role.code = ANY($2::text[])
+       ORDER BY pr.created_at ASC`,
+      [actor.institutionId, allowedRoles]
+    );
+    res.json({ requests: result.rows });
+  } catch (error) { next(error); }
+});
+
+const passwordResetReviewSchema = z.object({
+  decision: z.enum(['approve', 'reject']),
+  newPassword: z.string().min(14).max(200).optional()
+});
+usersRouter.post('/password-reset-requests/:requestId/review', requireAuth, async (req, res, next) => {
+  const parsed = passwordResetReviewSchema.safeParse(req.body);
+  if (!parsed.success || (parsed.data.decision === 'approve' && !parsed.data.newPassword)) {
+    return res.status(400).json({ error: 'INVALID_PASSWORD_RESET_REVIEW' });
+  }
+  const actor = req.session.user!;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const found = await client.query(
+      `SELECT pr.*, target.username, target_role.code AS target_role
+       FROM password_reset_requests pr
+       JOIN users target ON target.id = pr.target_user_id AND target.institution_id = pr.institution_id
+       JOIN user_roles ur ON ur.user_id = target.id
+       JOIN roles target_role ON target_role.id = ur.role_id
+         AND target_role.institution_id = target.institution_id
+       WHERE pr.id = $1 AND pr.institution_id = $2 AND pr.status = 'pending'
+       FOR UPDATE OF pr, target`,
+      [req.params.requestId, actor.institutionId]
+    );
+    if (!found.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'PENDING_PASSWORD_RESET_NOT_FOUND' });
+    }
+    const reset = found.rows[0];
+    if (reset.requested_by === actor.id) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'CANNOT_APPROVE_OWN_REQUEST' });
+    }
+    const canReviewAdmin = reset.target_role === 'admin'
+      && actor.roleCodes.includes('owner')
+      && actor.permissions.includes('password_reset.review_admin');
+    const canReviewStaff = ['hod', 'staff'].includes(reset.target_role)
+      && actor.roleCodes.includes('admin')
+      && actor.permissions.includes('password_reset.review_staff');
+    if (!canReviewAdmin && !canReviewStaff) {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'PASSWORD_RESET_REVIEW_FORBIDDEN' });
+    }
+
+    if (parsed.data.decision === 'approve') {
+      const passwordHash = await bcrypt.hash(parsed.data.newPassword!, 12);
+      await client.query(
+        'UPDATE users SET password_hash = $1, password_changed_at = NOW(), updated_at = NOW() WHERE id = $2 AND institution_id = $3',
+        [passwordHash, reset.target_user_id, actor.institutionId]
+      );
+      // Invalidate every existing session for the account, including other devices.
+      await client.query(
+        "DELETE FROM user_sessions WHERE sess->'user'->>'id' = $1",
+        [reset.target_user_id]
+      );
+    }
+    await client.query(
+      `UPDATE password_reset_requests
+       SET status = $1, reviewed_by = $2, reviewed_at = NOW()
+       WHERE id = $3`,
+      [parsed.data.decision === 'approve' ? 'approved' : 'rejected', actor.id, reset.id]
+    );
+    await audit(client, actor.institutionId, actor.id,
+      parsed.data.decision === 'approve' ? 'password_reset.approved' : 'password_reset.rejected',
+      reset.id, { targetUserId: reset.target_user_id, targetRole: reset.target_role });
+    await client.query('COMMIT');
+    res.json({ status: parsed.data.decision === 'approve' ? 'approved' : 'rejected' });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
+});
