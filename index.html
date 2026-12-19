@@ -43,7 +43,7 @@ async function restoreSession(){try{const result=await api('/auth/me');if(result
 function load(){try{db=JSON.parse(localStorage.getItem(KEY))||structuredClone(seed)}catch{db=JSON.parse(JSON.stringify(seed))}db.settings ||= seed.settings;db.campuses ||= seed.campuses;db.courses ||= seed.courses;['users','students','payments','fees','results','certificates','audit'].forEach(k=>db[k] ||= []);seed.users.forEach(u=>{if(!db.users.some(x=>x.username===u.username))db.users.push({...u})});lang=db.settings.language||'English'}
 function save(){localStorage.setItem(KEY,JSON.stringify(db))}
 function log(action,detail){db.audit.unshift({date:new Date().toLocaleString(),user:role,action,detail});db.audit=db.audit.slice(0,500);save()}
-function money(n){return new Intl.NumberFormat('en-TZ',{style:'currency',currency:'TZS',maximumFractionDigits:0}).format(Number(n)||0)}
+function money(n){const value=String(n??'0');const match=/^(-?)(\\d+)(?:\\.(\\d{1,2}))?$/.exec(value);if(!match)return 'TZS '+value;const whole=new Intl.NumberFormat('en-TZ',{maximumFractionDigits:0}).format(BigInt(match[2]));const cents=(match[3]||'').padEnd(2,'0');return (match[1]||'')+'TZS '+whole+'.'+cents}
 function student(id){return db.students.find(s=>s.id===id)}
 function totalPaid(id){return db.payments.filter(p=>p.studentId===id&&p.status==='Verified').reduce((a,p)=>a+Number(p.amount),0)}
 function balance(s){let f=db.fees.find(x=>x.course===s.course&&x.year===s.year);return Math.max(0,(f?.amount||0)-totalPaid(s.id))}
