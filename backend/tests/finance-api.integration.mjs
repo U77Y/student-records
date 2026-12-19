@@ -169,6 +169,25 @@ try {
     (error) => error.code === '23503',
     'Finance payment event must reject a payment owned by another institution'
   );
+  await assert.rejects(
+    pool.query(
+      `INSERT INTO finance_payments
+        (institution_id, department_id, student_reference, student_name, amount, currency, payment_method, payment_date, submitted_by, reviewed_by)
+       VALUES ($1,$2,'CROSS-TENANT-REVIEWER','Cross Tenant Reviewer',1000,'TZS','cash','2026-12-18',$3,$4)`,
+      [fixtures.institution, fixtures.finance, fixtures.staffId, fixtures.foreignUserId]
+    ),
+    (error) => error.code === '23503',
+    'Finance payment must reject a reviewer owned by another institution'
+  );
+  await assert.rejects(
+    pool.query(
+      `INSERT INTO finance_payment_events (institution_id, payment_id, actor_user_id, event_type, details)
+       VALUES ($1,$2,$3,'submitted','{}'::jsonb)`,
+      [fixtures.foreignInstitution, fixtures.foreignPaymentId, fixtures.staffId]
+    ),
+    (error) => error.code === '23503',
+    'Finance payment event must reject an actor owned by another institution'
+  );
 
   server = spawn(process.execPath, ['dist/src/server.js'], {
     cwd: process.cwd(),
