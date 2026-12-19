@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import bcrypt from 'bcryptjs';
+import { makeTotp } from '../dist/src/mfa.js';
+
+process.env.MFA_ENCRYPTION_KEY = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 import pg from 'pg';
 
 if (process.env.NODE_ENV !== 'test') {
@@ -265,7 +268,8 @@ try {
       NODE_ENV: 'test',
       PORT: String(port),
       APP_ORIGIN: 'http://localhost:5500',
-      SESSION_SECRET: 'integration-test-session-secret-at-least-32-characters'
+      SESSION_SECRET: 'integration-test-session-secret-at-least-32-characters',
+      MFA_ENCRYPTION_KEY: process.env.MFA_ENCRYPTION_KEY
     },
     stdio: 'inherit'
   });
@@ -811,6 +815,49 @@ try {
   assert.equal(concurrentSessionList.response.status, 200);
   assert.equal(concurrentSessionList.data.total, 5,
     'Concurrent login transactions must not exceed the five-session limit');
+
+  // MFA enrollment, encrypted TOTP login enforcement, and single-use recovery codes.
+  const mfaSetup = await request('/api/auth/mfa/setup', { method: 'POST', cookie: ownerCookie });
+  assert.equal(mfaSetup.response.status, 200, `MFA setup failed: ${JSON.stringify(mfaSetup.data)}`);
+  assert.ok(mfaSetup.data.secret && mfaSetup.data.otpauthUri.startsWith('otpauth://totp/'));
+  const mfaConfirm = await request('/api/auth/mfa/confirm', {
+    method: 'POST', cookie: ownerCookie,
+    body: { code: makeTotp(mfaSetup.data.secret) }
+  });
+  assert.equal(mfaConfirm.response.status, 200, `MFA confirmation failed: ${JSON.stringify(mfaConfirm.data)}`);
+  assert.equal(mfaConfirm.data.enabled, true);
+  assert.equal(mfaConfirm.data.recoveryCodes.length, 10);
+  const ownerWithoutMfa = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'institution.owner.test', password: adminPermanentPassword }
+  });
+  assert.equal(ownerWithoutMfa.response.status, 401);
+  assert.equal(ownerWithoutMfa.data.error, 'MFA_REQUIRED', 'Enabled MFA must be required at login');
+  const ownerBadMfa = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'institution.owner.test', password: adminPermanentPassword, mfaCode: '000000' }
+  });
+  assert.equal(ownerBadMfa.response.status, 401);
+  assert.equal(ownerBadMfa.data.error, 'INVALID_MFA_CODE');
+  const ownerValidMfa = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'institution.owner.test', password: adminPermanentPassword, mfaCode: makeTotp(mfaSetup.data.secret) }
+  });
+  assert.equal(ownerValidMfa.response.status, 200, 'A valid authenticator code must complete login');
+  const recoveryLogin = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'institution.owner.test', password: adminPermanentPassword, mfaCode: mfaConfirm.data.recoveryCodes[0] }
+  });
+  assert.equal(recoveryLogin.response.status, 200, 'An unused recovery code must allow login');
+  const reusedRecoveryLogin = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'institution.owner.test', password: adminPermanentPassword, mfaCode: mfaConfirm.data.recoveryCodes[0] }
+  });
+  assert.equal(reusedRecoveryLogin.response.status, 401, 'A recovery code must be single-use');
+  const mfaDisabled = await request('/api/auth/mfa/disable', {
+    method: 'POST', cookie: ownerCookie,
+    body: { currentPassword: adminPermanentPassword, code: makeTotp(mfaSetup.data.secret) }
+  });
+  assert.equal(mfaDisabled.response.status, 200, 'MFA can be disabled only with current password and a valid TOTP');
+  const ownerAfterMfaDisable = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'institution.owner.test', password: adminPermanentPassword }
+  });
+  assert.equal(ownerAfterMfaDisable.response.status, 200, 'MFA disable must restore password-only login');
 
   console.log('Finance API integration tests: PASS');
   console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
