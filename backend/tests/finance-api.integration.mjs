@@ -632,7 +632,7 @@ try {
     method: 'PATCH', cookie: ownerCookie, body: { status: 'active' }
   });
   assert.equal(ownerReactivatesAdmin.response.status, 200);
-  const adminAfterReactivation = await login('system.admin.test', 'New-Admin-Password-2026!');
+  const adminAfterReactivation = await login('system.admin.test', adminPermanentPassword);
 
   const adminCannotSuspendSelf = await request(`/api/users/${fixtures.adminId}/status`, {
     method: 'PATCH', cookie: adminAfterReactivation, body: { status: 'suspended' }
