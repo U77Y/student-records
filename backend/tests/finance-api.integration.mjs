@@ -607,6 +607,60 @@ try {
   });
   assert.equal(staffCompletesReset.response.status, 200);
   assert.equal((await request('/api/auth/me', { cookie: newStaffCookie })).data.user.mustChangePassword, false);
+
+  // Lost authenticator recovery: password proves account control, but a second-level human approval is mandatory.
+  const staffMfaSetup = await request('/api/auth/mfa/setup', {
+    method: 'POST', cookie: newStaffCookie, body: { currentPassword: staffPermanentPassword }
+  });
+  assert.equal(staffMfaSetup.response.status, 200);
+  const staffMfaConfirm = await request('/api/auth/mfa/confirm', {
+    method: 'POST', cookie: newStaffCookie,
+    body: { currentPassword: staffPermanentPassword, code: makeTotp(staffMfaSetup.data.secret) }
+  });
+  assert.equal(staffMfaConfirm.response.status, 200);
+  const staffRecoveryRequest = await request('/api/auth/mfa/recovery-request', {
+    method: 'POST',
+    body: { username: 'finance.staff.test', password: staffPermanentPassword, reason: 'Lost authenticator and all saved recovery codes' }
+  });
+  assert.equal(staffRecoveryRequest.response.status, 202, 'MFA recovery endpoint must return a non-enumerating accepted response');
+  const wrongPasswordRecovery = await request('/api/auth/mfa/recovery-request', {
+    method: 'POST',
+    body: { username: 'finance.staff.test', password: 'incorrect-password', reason: 'Testing invalid recovery credentials' }
+  });
+  assert.equal(wrongPasswordRecovery.response.status, 202, 'Invalid credentials must not disclose account or MFA state');
+  const staffMfaQueue = await request('/api/users/mfa-reset-requests', { cookie: adminCookie });
+  assert.equal(staffMfaQueue.response.status, 200);
+  assert.equal(staffMfaQueue.data.requests.length, 1);
+  assert.equal(staffMfaQueue.data.requests[0].target_username, 'finance.staff.test');
+  const ownerStaffMfaQueue = await request('/api/users/mfa-reset-requests', { cookie: ownerCookie });
+  assert.equal(ownerStaffMfaQueue.response.status, 200);
+  assert.equal(ownerStaffMfaQueue.data.requests.length, 0, 'Owner must not review staff MFA recovery requests');
+  const ownerCannotResetStaffMfa = await request('/api/users/mfa-reset-requests/' + staffMfaQueue.data.requests[0].id + '/review', {
+    method: 'POST', cookie: ownerCookie, body: { decision: 'approve' }
+  });
+  assert.equal(ownerCannotResetStaffMfa.response.status, 403, 'Owner cannot bypass the Admin recovery boundary for staff');
+  const adminApprovesStaffMfa = await request('/api/users/mfa-reset-requests/' + staffMfaQueue.data.requests[0].id + '/review', {
+    method: 'POST', cookie: adminCookie, body: { decision: 'approve' }
+  });
+  assert.equal(adminApprovesStaffMfa.response.status, 200);
+  assert.equal(adminApprovesStaffMfa.data.status, 'approved');
+  assert.equal((await request('/api/auth/me', { cookie: newStaffCookie })).response.status, 401,
+    'MFA recovery approval must invalidate every existing target session');
+  const staffMfaAfterRecovery = await pool.query(
+    "SELECT mfa_enabled, mfa_secret_encrypted, mfa_pending_secret_encrypted FROM users WHERE username = 'finance.staff.test'"
+  );
+  assert.equal(staffMfaAfterRecovery.rows[0].mfa_enabled, false);
+  assert.equal(staffMfaAfterRecovery.rows[0].mfa_secret_encrypted, null);
+  assert.equal(staffMfaAfterRecovery.rows[0].mfa_pending_secret_encrypted, null);
+  const staffCodesAfterRecovery = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM user_mfa_recovery_codes WHERE user_id = (SELECT id FROM users WHERE username = 'finance.staff.test')"
+  );
+  assert.equal(staffCodesAfterRecovery.rows[0].count, 0, 'Approved recovery must delete all previous recovery codes');
+  const staffCanSignInAfterMfaRecovery = await request('/api/auth/login', {
+    method: 'POST', body: { username: 'finance.staff.test', password: staffPermanentPassword }
+  });
+  assert.equal(staffCanSignInAfterMfaRecovery.response.status, 200, 'Approved MFA reset must allow a fresh password login');
+
   const staffPreviousPasswordReuse = await request('/api/auth/change-password', {
     method: 'POST', cookie: newStaffCookie,
     body: { currentPassword: staffPermanentPassword, newPassword: password }
@@ -835,7 +889,7 @@ try {
   assert.equal(decryptMfaSecret(encryptedPendingSecret), mfaSetup.data.secret, 'Encrypted authenticator secret must decrypt correctly with the dedicated key');
   const mfaConfirm = await request('/api/auth/mfa/confirm', {
     method: 'POST', cookie: ownerCookie,
-    body: { code: makeTotp(mfaSetup.data.secret) }
+    body: { code: makeTotp(mfaSetup.data.secret), currentPassword: password }
   });
   assert.equal(mfaConfirm.response.status, 200, `MFA confirmation failed: ${JSON.stringify(mfaConfirm.data)}`);
   assert.equal(mfaConfirm.data.enabled, true);
