@@ -190,6 +190,56 @@ try {
     'Finance payment event must reject an actor owned by another institution'
   );
 
+  // Staff-account requests must not mix institutions across requester,
+  // department, or reviewer relationships.
+  await assert.rejects(
+    pool.query(
+      `INSERT INTO staff_account_requests
+        (institution_id, requested_by, department_id, full_name, username)
+       VALUES ($1,$2,$3,'Cross Tenant Requester','cross.tenant.requester')`,
+      [fixtures.institution, fixtures.foreignUserId, fixtures.finance]
+    ),
+    (error) => error.code === '23503',
+    'Staff request must reject a requester from another institution'
+  );
+  await assert.rejects(
+    pool.query(
+      `INSERT INTO staff_account_requests
+        (institution_id, requested_by, department_id, full_name, username)
+       VALUES ($1,$2,$3,'Cross Tenant Department','cross.tenant.department')`,
+      [fixtures.institution, fixtures.staffId, fixtures.foreignFinance]
+    ),
+    (error) => error.code === '23503',
+    'Staff request must reject a department from another institution'
+  );
+  await assert.rejects(
+    pool.query(
+      `INSERT INTO staff_account_requests
+        (institution_id, requested_by, department_id, full_name, username, reviewed_by)
+       VALUES ($1,$2,$3,'Cross Tenant Reviewer','cross.tenant.reviewer',$4)`,
+      [fixtures.institution, fixtures.staffId, fixtures.finance, fixtures.foreignUserId]
+    ),
+    (error) => error.code === '23503',
+    'Staff request must reject a reviewer from another institution'
+  );
+
+  const immutableAudit = (await pool.query(
+    `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id)
+     VALUES ($1,$2,'test.append_only','test','audit-immutability')
+     RETURNING id`,
+    [fixtures.institution, fixtures.staffId]
+  )).rows[0].id;
+  await assert.rejects(
+    pool.query("UPDATE audit_logs SET details = '{\"tampered\":true}'::jsonb WHERE id = $1", [immutableAudit]),
+    (error) => error.code === '55000',
+    'Audit log rows must reject UPDATE'
+  );
+  await assert.rejects(
+    pool.query('DELETE FROM audit_logs WHERE id = $1', [immutableAudit]),
+    (error) => error.code === '55000',
+    'Audit log rows must reject DELETE'
+  );
+
   server = spawn(process.execPath, ['dist/src/server.js'], {
     cwd: process.cwd(),
     env: {
