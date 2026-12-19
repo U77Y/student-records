@@ -10,6 +10,7 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 - `POST /api/auth/logout` — destroy current session.
 - `GET /api/departments` — list active departments in the signed-in user's institution.
 - `POST /api/departments` — create a department with `departments.create` permission.
+- `GET /api/users/staff` — administrator lists institution HOD and staff accounts.
 - `GET /api/users/admins` — owner lists institution administrator accounts.
 - `GET /api/users/admins/history` — owner views administrator registration history.
 - `POST /api/users/admins` — owner creates an administrator.
@@ -23,7 +24,7 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 1. Install Node.js 20+ and PostgreSQL.
 2. Create an empty database for the project.
 3. Copy `.env.example` to `.env` and set a strong random `SESSION_SECRET` (32+ characters) and the correct `DATABASE_URL`.
-4. Apply `migrations/001_initial_schema.sql`, `migrations/002_account_provisioning.sql`, then `migrations/003_owner_dashboard.sql` to the database.
+4. Apply `migrations/001_initial_schema.sql`, `migrations/002_account_provisioning.sql`, `migrations/003_owner_dashboard.sql`, then `migrations/004_admin_dashboard.sql` to the database.
 5. Run `npm install`, `npm run typecheck`, `npm run build`, then `npm start`.
 
 ## One-time initial owner bootstrap
@@ -53,10 +54,14 @@ No default owner, admin, password or public account-registration endpoint is pro
 - No role or department self-selection is accepted at login.
 - Do not deploy with development secrets or use real institutional data until deployment, TLS, backup/restore, CSRF review, account provisioning, monitoring and security testing are complete.
 
+## System Administrator dashboard
+
+The System Administrator can create departments, create HOD/staff accounts assigned to a department, view the institution HOD/staff directory and review HOD staff-account requests. HOD requests are limited to the requester's assigned department. Apply migration `004_admin_dashboard.sql`; existing administrator sessions must sign out and sign back in to refresh permissions. Department and staff data is served by the PostgreSQL API.
+
 ## Owner dashboard
 
 The institution owner can view administrator accounts, create administrator accounts and review the latest administrator-registration audit events from the Owner Dashboard. Apply migration `003_owner_dashboard.sql`; existing owner sessions must sign out and sign back in to refresh permissions.
 
 ## Not yet implemented
 
-This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, full audit event service, password reset/MFA, campus scoping and automated tests remain to be implemented. Account provisioning endpoints are implemented but have not yet been runtime-tested. The static frontend now calls the backend login, session restore and logout endpoints; its student/finance/academic records remain browser-local prototype data and are not backed by PostgreSQL. The static frontend still uses prototype storage for student/finance/academic data; account provisioning is API-only and has no management UI yet.
+This is a backend foundation, not a complete production CMIS. HOD delegation beyond staff-account requests, full audit event service, password reset/MFA, campus scoping and automated tests remain to be implemented. Account provisioning endpoints and management screens are implemented but have not yet been runtime-tested. The static frontend now calls the backend login, session restore and logout endpoints; its student/finance/academic records remain browser-local prototype data and are not backed by PostgreSQL. The static frontend still uses prototype storage for student/finance/academic data; account provisioning is API-only and has no management UI yet.
