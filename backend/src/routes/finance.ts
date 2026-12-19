@@ -62,8 +62,8 @@ const paymentSelect = `
          p.reviewed_at, submitter.full_name AS submitted_by_name,
          reviewer.full_name AS reviewed_by_name
   FROM finance_payments p
-  JOIN users submitter ON submitter.id = p.submitted_by
-  LEFT JOIN users reviewer ON reviewer.id = p.reviewed_by
+  JOIN users submitter ON submitter.id = p.submitted_by AND submitter.institution_id = p.institution_id
+  LEFT JOIN users reviewer ON reviewer.id = p.reviewed_by AND reviewer.institution_id = p.institution_id
 `;
 
 financeRouter.get('/summary', requireAuth, requirePermission('finance.payments.read'), async (req, res, next) => {
