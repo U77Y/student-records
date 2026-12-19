@@ -609,6 +609,7 @@ try {
   assert.equal((await request('/api/auth/me', { cookie: newStaffCookie })).data.user.mustChangePassword, false);
 
   // Lost authenticator recovery: password proves account control, but a second-level human approval is mandatory.
+  const staffExtraMfaSession = await login('finance.staff.test', staffPermanentPassword);
   const staffMfaSetup = await request('/api/auth/mfa/setup', {
     method: 'POST', cookie: newStaffCookie, body: { currentPassword: staffPermanentPassword }
   });
@@ -618,6 +619,8 @@ try {
     body: { currentPassword: staffPermanentPassword, code: makeTotp(staffMfaSetup.data.secret) }
   });
   assert.equal(staffMfaConfirm.response.status, 200);
+  assert.equal((await request('/api/auth/me', { cookie: staffExtraMfaSession })).response.status, 401,
+    'Enabling MFA must revoke other pre-existing sessions');
   const staffRecoveryRequest = await request('/api/auth/mfa/recovery-request', {
     method: 'POST',
     body: { username: 'finance.staff.test', password: staffPermanentPassword, reason: 'Lost authenticator and all saved recovery codes' }
@@ -644,6 +647,9 @@ try {
   });
   assert.equal(adminApprovesStaffMfa.response.status, 200);
   assert.equal(adminApprovesStaffMfa.data.status, 'approved');
+  const adminMfaAudit = await request('/api/users/audit-logs?q=mfa.recovery_approved', { cookie: adminCookie });
+  assert.equal(adminMfaAudit.response.status, 200);
+  assert.ok(adminMfaAudit.data.logs.some(item => item.action === 'mfa.recovery_approved'), 'Admin audit log must show approved staff MFA recovery');
   assert.equal((await request('/api/auth/me', { cookie: newStaffCookie })).response.status, 401,
     'MFA recovery approval must invalidate every existing target session');
   const staffMfaAfterRecovery = await pool.query(
@@ -971,11 +977,17 @@ try {
     method: 'POST', body: { username: 'institution.owner.test', password: password, mfaCode: mfaConfirm.data.recoveryCodes[0] }
   });
   assert.equal(reusedRecoveryLogin.response.status, 401, 'A recovery code must be single-use');
+  const ownerSecondMfaSessionCookie = (await request('/api/auth/login', {
+    method: 'POST', body: { username: 'institution.owner.test', password, mfaCode: makeTotp(mfaSetup.data.secret) }
+  })).response.headers.get('set-cookie')?.split(';', 1)[0];
+  assert.ok(ownerSecondMfaSessionCookie, 'Second owner MFA session should be created');
   const mfaDisabled = await request('/api/auth/mfa/disable', {
     method: 'POST', cookie: ownerCookie,
     body: { currentPassword: password, code: makeTotp(mfaSetup.data.secret) }
   });
   assert.equal(mfaDisabled.response.status, 200, 'MFA can be disabled only with current password and a valid TOTP');
+  assert.equal((await request('/api/auth/me', { cookie: ownerSecondMfaSessionCookie })).response.status, 401,
+    'Disabling MFA must revoke other pre-existing sessions');
   const ownerAfterMfaDisable = await request('/api/auth/login', {
     method: 'POST', body: { username: 'institution.owner.test', password: password }
   });
