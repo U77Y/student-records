@@ -89,7 +89,7 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
       if (evicted.rows[0].count > 0) {
         await sessionClient.query(
           `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
-           VALUES ($1, $2, 'session.evicted', 'user', $2, $3::jsonb)`,
+           VALUES ($1, $2, 'session.evicted', 'user', $2::text, $3::jsonb)`,
           [account.institution_id, account.id, JSON.stringify({
             reason: 'concurrent_session_limit', evictedCount: evicted.rows[0].count, maximumSessions: 5
           })]
