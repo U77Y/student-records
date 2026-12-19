@@ -77,6 +77,12 @@ BEGIN
       WHERE code IN ('audit.logs.read_staff', 'audit.logs.read_all')) <> 2 THEN
     RAISE EXCEPTION 'Audit viewer permissions were not seeded';
   END IF;
+  IF to_regclass('public.user_sessions') IS NULL THEN
+    RAISE EXCEPTION 'PostgreSQL user session table was not created';
+  END IF;
+  IF to_regclass('public.idx_user_sessions_user_id_expire') IS NULL THEN
+    RAISE EXCEPTION 'User session lookup index was not created';
+  END IF;
   IF (SELECT COUNT(*) FROM permissions
       WHERE code IN ('sessions.manage_staff', 'sessions.manage_admin')) <> 2 THEN
     RAISE EXCEPTION 'Session management permissions were not seeded';
