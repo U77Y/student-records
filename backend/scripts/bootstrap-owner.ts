@@ -1,0 +1,142 @@
+import 'dotenv/config';
+import bcrypt from 'bcryptjs';
+import { pool } from '../src/db';
+
+function required(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`Missing required environment variable: ${name}`);
+  return value;
+}
+
+async function main() {
+  const institutionCode = required('BOOTSTRAP_INSTITUTION_CODE').toUpperCase();
+  const institutionName = required('BOOTSTRAP_INSTITUTION_NAME');
+  const username = required('BOOTSTRAP_OWNER_USERNAME').toLowerCase();
+  const fullName = required('BOOTSTRAP_OWNER_FULL_NAME');
+  const password = required('BOOTSTRAP_OWNER_PASSWORD');
+
+  if (!/^[A-Z0-9_-]{3,40}$/.test(institutionCode)) {
+    throw new Error('Institution code must be 3-40 characters: A-Z, 0-9, underscore or hyphen.');
+  }
+  if (!/^[a-z0-9._-]{3,100}$/.test(username)) {
+    throw new Error('Owner username must be 3-100 lowercase letters, numbers, dots, underscores or hyphens.');
+  }
+  if (password.length < 14 || password.length > 200) {
+    throw new Error('Owner password must contain 14-200 characters.');
+  }
+  if (fullName.length > 180 || institutionName.length > 180) {
+    throw new Error('Name fields must not exceed 180 characters.');
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('LOCK TABLE institutions IN EXCLUSIVE MODE');
+    await client.query('LOCK TABLE users IN EXCLUSIVE MODE');
+
+    const existing = await client.query('SELECT COUNT(*)::int AS count FROM users');
+    if (existing.rows[0].count !== 0) {
+      throw new Error('Bootstrap blocked: at least one user already exists. This command is one-time only.');
+    }
+
+    const institution = await client.query(
+      `INSERT INTO institutions (code, name)
+       VALUES ($1, $2)
+       ON CONFLICT (code) DO UPDATE SET name = institutions.name
+       RETURNING id, code, name`,
+      [institutionCode, institutionName]
+    );
+    const institutionId = institution.rows[0].id;
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const userResult = await client.query(
+      `INSERT INTO users
+         (institution_id, username, full_name, password_hash, status, is_active)
+       VALUES ($1, $2, $3, $4, 'active', TRUE)
+       RETURNING id, username, full_name`,
+      [institutionId, username, fullName, passwordHash]
+    );
+    const user = userResult.rows[0];
+
+    await client.query(
+      `INSERT INTO roles (institution_id, code, name, description, is_system)
+       VALUES ($1, 'owner', 'Institution Owner', 'Initial institution owner account', TRUE)
+       ON CONFLICT (institution_id, code) DO NOTHING`,
+      [institutionId]
+    );
+    const roleResult = await client.query(
+      'SELECT id FROM roles WHERE institution_id = $1 AND code = $2',
+      [institutionId, 'owner']
+    );
+    const roleId = roleResult.rows[0].id;
+
+    const permissions = [
+      ['departments.read', 'View institution departments'],
+      ['departments.create', 'Create institution departments'],
+      ['admins.create', 'Create institution administrator accounts'],
+      ['staff.create', 'Create staff and HOD accounts'],
+      ['staff.request', 'Request staff accounts for an assigned department'],
+      ['staff_requests.read', 'View staff account requests'],
+      ['staff_requests.review', 'Approve or reject staff account requests']
+    ];
+    for (const [code, description] of permissions) {
+      await client.query(
+        'INSERT INTO permissions (code, description) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING',
+        [code, description]
+      );
+    }
+    await client.query(
+      `INSERT INTO role_permissions (role_id, permission_id)
+       SELECT $1, id FROM permissions WHERE code = ANY($2::text[])
+       ON CONFLICT DO NOTHING`,
+      [roleId, ['departments.read', 'departments.create', 'admins.create']]
+    );
+    const roleDefinitions = [
+      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.create', 'staff_requests.read', 'staff_requests.review'] },
+      { code: 'hod', name: 'Head of Department', description: 'Department-scoped head of department', permissions: ['departments.read', 'staff.request'] },
+      { code: 'staff', name: 'Staff', description: 'Institution staff account', permissions: ['departments.read'] }
+    ];
+    for (const role of roleDefinitions) {
+      await client.query(
+        `INSERT INTO roles (institution_id, code, name, description, is_system)
+         VALUES ($1, $2, $3, $4, TRUE)
+         ON CONFLICT (institution_id, code) DO NOTHING`,
+        [institutionId, role.code, role.name, role.description]
+      );
+      await client.query(
+        `INSERT INTO role_permissions (role_id, permission_id)
+         SELECT r.id, p.id FROM roles r CROSS JOIN permissions p
+         WHERE r.institution_id = $1 AND r.code = $2 AND p.code = ANY($3::text[])
+         ON CONFLICT DO NOTHING`,
+        [institutionId, role.code, role.permissions]
+      );
+    }
+    await client.query(
+      'INSERT INTO user_roles (user_id, role_id, assigned_by) VALUES ($1, $2, $1)',
+      [user.id, roleId]
+    );
+    await client.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1, $2, 'bootstrap.owner_created', 'user', $3, $4::jsonb)`,
+      [institutionId, user.id, user.id, JSON.stringify({ username: user.username, method: 'one_time_cli_bootstrap' })]
+    );
+
+    await client.query('COMMIT');
+    console.log('Initial institution owner created successfully.');
+    console.log(`Institution: ${institution.rows[0].name} (${institution.rows[0].code})`);
+    console.log(`Owner username: ${user.username}`);
+    console.log('Password: not displayed. Store it in an approved password manager.');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+    await pool.end();
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error('Owner bootstrap failed:', error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+  void pool.end();
+});
