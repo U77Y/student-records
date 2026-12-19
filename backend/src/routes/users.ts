@@ -537,7 +537,7 @@ async function findManageableSessionTarget(actor: any, targetUserId: string) {
 usersRouter.get('/:userId/sessions', requireAuth, async (req, res, next) => {
   const actor = req.session.user!;
   try {
-    const access = await findManageableSessionTarget(actor, req.params.userId);
+    const access = await findManageableSessionTarget(actor, String(req.params.userId));
     if ('missing' in access) return res.status(404).json({ error: 'ACCOUNT_NOT_FOUND' });
     if ('forbidden' in access) return res.status(403).json({ error: 'SESSION_MANAGEMENT_FORBIDDEN' });
     const sessions = await listActiveUserSessions(pool, access.target.id, req.sessionID);
@@ -555,7 +555,7 @@ usersRouter.delete('/:userId/sessions/:sessionKey', requireAuth, async (req, res
   const actor = req.session.user!;
   const client = await pool.connect();
   try {
-    const access = await findManageableSessionTarget(actor, req.params.userId);
+    const access = await findManageableSessionTarget(actor, String(req.params.userId));
     if ('missing' in access) return res.status(404).json({ error: 'ACCOUNT_NOT_FOUND' });
     if ('forbidden' in access) return res.status(403).json({ error: 'SESSION_MANAGEMENT_FORBIDDEN' });
     await client.query('BEGIN');
