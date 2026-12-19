@@ -19,6 +19,66 @@ const loginLimiter = rateLimit({
   message: { error: 'TOO_MANY_LOGIN_ATTEMPTS' }
 });
 
+const mfaRecoveryRequestLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  limit: process.env.NODE_ENV === 'test' ? 50 : 3,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'MFA_RECOVERY_REQUEST_RATE_LIMITED' }
+});
+
+const mfaRecoveryRequestSchema = z.object({
+  username: z.string().trim().min(1).max(100),
+  password: z.string().min(1).max(200),
+  reason: z.string().trim().min(8).max(500)
+});
+
+authRouter.post('/mfa/recovery-request', mfaRecoveryRequestLimiter, async (req, res, next) => {
+  const parsed = mfaRecoveryRequestSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_MFA_RECOVERY_REQUEST' });
+  try {
+    const username = parsed.data.username.toLowerCase();
+    const found = await pool.query(
+      `SELECT u.id, u.institution_id, u.password_hash, u.mfa_enabled, u.status, u.is_active
+       FROM users u WHERE lower(u.username) = $1 LIMIT 1`,
+      [username]
+    );
+    const account = found.rows[0];
+    const passwordOk = account
+      ? await bcrypt.compare(parsed.data.password, account.password_hash)
+      : await bcrypt.compare(parsed.data.password, '$2a$12$C6UzMDM.H6dfI/f/IKcEe.5vZ6G2M2L7n1m6V5d8G2M2L7n1m6V5d8');
+    if (account && passwordOk && account.mfa_enabled && account.status === 'active' && account.is_active) {
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const created = await client.query(
+          `INSERT INTO mfa_reset_requests (institution_id, target_user_id, reason)
+           VALUES ($1,$2,$3)
+           ON CONFLICT (institution_id, target_user_id) WHERE status = 'pending' DO NOTHING
+           RETURNING id`,
+          [account.institution_id, account.id, parsed.data.reason]
+        );
+        if (created.rowCount) {
+          await client.query(
+            `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+             VALUES ($1,$2,'mfa.recovery_requested','user',$3,'{}'::jsonb)`,
+            [account.institution_id, account.id, String(account.id)]
+          );
+        }
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally { client.release(); }
+    }
+    // Do not reveal whether a username exists, whether MFA is enabled, or whether a request is already pending.
+    res.status(202).json({
+      accepted: true,
+      message: 'If the account is eligible, its MFA recovery request will be reviewed by the institution administrator.'
+    });
+  } catch (error) { next(error); }
+});
+
 const loginSchema = z.object({
   username: z.string().trim().min(1).max(100),
   password: z.string().min(1).max(200),
