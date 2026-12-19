@@ -561,6 +561,18 @@ try {
   const newStaffCookie = await login('finance.staff.test', resetPassword);
   const newStaffSession = await request('/api/auth/me', { cookie: newStaffCookie });
   assert.equal(newStaffSession.response.status, 200, 'Reset password must allow a fresh login');
+  assert.equal(newStaffSession.data.user.mustChangePassword, true, 'Reset approval must require the account holder to choose a permanent password');
+  const resetStaffBlocked = await request('/api/finance/payments', { cookie: newStaffCookie });
+  assert.equal(resetStaffBlocked.response.status, 403);
+  const staffPermanentPassword = 'Staff-Permanent-Password-2026!';
+  const staffCompletesReset = await request('/api/auth/change-password', {
+    method: 'POST', cookie: newStaffCookie,
+    body: { currentPassword: resetPassword, newPassword: staffPermanentPassword }
+  });
+  assert.equal(staffCompletesReset.response.status, 200);
+  assert.equal((await request('/api/auth/me', { cookie: newStaffCookie })).data.user.mustChangePassword, false);
+  const resetTemporaryLogin = await request('/api/auth/login', { method: 'POST', body: { username: 'finance.staff.test', password: resetPassword } });
+  assert.equal(resetTemporaryLogin.response.status, 401, 'Reset temporary password must stop working after the user chooses a permanent password');
 
   // Admin password reset is reserved to the Owner, not another Admin.
   const adminReset = await request('/api/users/password-reset-requests', {
@@ -578,6 +590,17 @@ try {
   const adminOldSession = await request('/api/auth/me', { cookie: adminCookie });
   assert.equal(adminOldSession.response.status, 401, 'Owner-approved admin reset must invalidate existing admin sessions');
   const refreshedAdminCookie = await login('system.admin.test', 'New-Admin-Password-2026!');
+  const adminResetMe = await request('/api/auth/me', { cookie: refreshedAdminCookie });
+  assert.equal(adminResetMe.data.user.mustChangePassword, true);
+  const adminPermanentPassword = 'Admin-Permanent-Password-2026!';
+  const adminCompletesReset = await request('/api/auth/change-password', {
+    method: 'POST', cookie: refreshedAdminCookie,
+    body: { currentPassword: 'New-Admin-Password-2026!', newPassword: adminPermanentPassword }
+  });
+  assert.equal(adminCompletesReset.response.status, 200);
+  assert.equal((await request('/api/auth/me', { cookie: refreshedAdminCookie })).data.user.mustChangePassword, false);
+  const adminResetTemporaryLogin = await request('/api/auth/login', { method: 'POST', body: { username: 'system.admin.test', password: 'New-Admin-Password-2026!' } });
+  assert.equal(adminResetTemporaryLogin.response.status, 401);
 
   // Account lifecycle is role-scoped and audited: Admin manages HOD/Staff; Owner manages Admin.
   const otherStaffCookie = await login('ict.staff.test');
