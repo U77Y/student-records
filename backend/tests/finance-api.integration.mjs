@@ -171,6 +171,19 @@ try {
   const paymentId = submitted.data.payment.id;
   assert.equal(submitted.data.payment.status, 'pending');
 
+  const invalidPrecision = await request('/api/finance/payments', {
+    method: 'POST',
+    cookie: staffCookie,
+    body: {
+      studentReference: 'NEM-TEST-INVALID-PRECISION',
+      studentName: 'Invalid Precision Student',
+      amount: 125.678,
+      paymentMethod: 'cash',
+      paymentDate: '2026-12-18'
+    }
+  });
+  assert.equal(invalidPrecision.response.status, 400, 'Payment amounts with more than two decimal places must be rejected instead of silently rounded by PostgreSQL');
+
   const duplicate = await request('/api/finance/payments', {
     method: 'POST',
     cookie: staffCookie,
