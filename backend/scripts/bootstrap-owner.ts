@@ -82,7 +82,9 @@ async function main() {
       ['staff_requests.review', 'Approve or reject staff account requests'],
       ['password_reset.request', 'Request a password reset for own account'],
       ['password_reset.review_staff', 'Review password reset requests for HOD and staff accounts'],
-      ['password_reset.review_admin', 'Review password reset requests for administrator accounts']
+      ['password_reset.review_admin', 'Review password reset requests for administrator accounts'],
+      ['accounts.status.manage_staff', 'Suspend or reactivate HOD and staff accounts'],
+      ['accounts.status.manage_admin', 'Suspend or reactivate administrator accounts']
     ];
     for (const [code, description] of permissions) {
       await client.query(
@@ -94,10 +96,10 @@ async function main() {
       `INSERT INTO role_permissions (role_id, permission_id)
        SELECT $1, id FROM permissions WHERE code = ANY($2::text[])
        ON CONFLICT DO NOTHING`,
-      [roleId, ['departments.read', 'departments.create', 'admins.create', 'admins.read', 'password_reset.request', 'password_reset.review_admin']]
+      [roleId, ['departments.read', 'departments.create', 'admins.create', 'admins.read', 'password_reset.request', 'password_reset.review_admin', 'accounts.status.manage_admin']]
     );
     const roleDefinitions = [
-      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.read', 'staff.create', 'staff_requests.read', 'staff_requests.review', 'password_reset.request', 'password_reset.review_staff'] },
+      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.read', 'staff.create', 'staff_requests.read', 'staff_requests.review', 'password_reset.request', 'password_reset.review_staff', 'accounts.status.manage_staff'] },
       { code: 'hod', name: 'Head of Department', description: 'Department-scoped head of department', permissions: ['departments.read', 'staff.request', 'password_reset.request'] },
       { code: 'staff', name: 'Staff', description: 'Institution staff account', permissions: ['departments.read', 'password_reset.request'] }
     ];
