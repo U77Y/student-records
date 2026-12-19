@@ -145,5 +145,32 @@ BEGIN
       WHERE code IN ('finance.payments.read', 'finance.payments.create', 'finance.payments.review')) <> 3 THEN
     RAISE EXCEPTION 'Finance permissions were not seeded';
   END IF;
+  IF (SELECT COUNT(*) FROM pg_constraint
+      WHERE conname IN (
+        'roles_id_institution_unique',
+        'user_roles_user_tenant_fk',
+        'user_roles_role_tenant_fk',
+        'user_roles_assigner_tenant_fk',
+        'user_departments_user_tenant_fk',
+        'user_departments_department_tenant_fk',
+        'user_departments_assigner_tenant_fk',
+        'departments_creator_tenant_fk',
+        'users_creator_tenant_fk',
+        'users_approver_tenant_fk',
+        'audit_logs_actor_tenant_fk'
+      )) <> 11 THEN
+    RAISE EXCEPTION 'Identity and organization tenant ownership constraints were not created';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'user_roles'
+      AND column_name = 'institution_id' AND is_nullable = 'NO'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'user_departments'
+      AND column_name = 'institution_id' AND is_nullable = 'NO'
+  ) THEN
+    RAISE EXCEPTION 'User role and department relationships must carry institution ownership';
+  END IF;
 END;
 $$;
