@@ -29,6 +29,8 @@ A responsive, browser-based prototype for testing the College Student Records wo
 ## Requirements discovery documents
 These documents collect institutional decisions before additional workflows are implemented. They are discovery checklists, not approved policy or implemented functionality.
 
+- [User Roles, Permissions & Department Access Matrix](docs/NEMAHAI_USER_ROLES_PERMISSIONS_DEPARTMENT_ACCESS_MATRIX.md)
+
 - [Finance requirements discovery checklist](docs/NEMAHAI_FINANCE_DISCOVERY_CHECKLIST.md)
 - [Department Workflow Specifications — Batch 1 (Administration, Finance, Admissions & Registry, Academic, Examinations)](docs/NEMAHAI_DEPARTMENT_WORKFLOW_SPECIFICATIONS_BATCH_1_ADMIN_FINANCE_REGISTRY_ACADEMIC_EXAMINATIONS.md)
 - [Academic & Examination requirements discovery checklist](docs/NEMAHAI_ACADEMIC_EXAMINATION_DISCOVERY_CHECKLIST.md)
