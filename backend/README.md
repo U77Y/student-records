@@ -40,7 +40,7 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 1. Install Node.js 20+ and PostgreSQL.
 2. Create an empty database for the project.
 3. Copy `.env.example` to `.env` and set a strong random `SESSION_SECRET` (32+ characters) and the correct `DATABASE_URL`.
-4. Apply migrations `001_initial_schema.sql` through `010_session_management.sql` in numeric order to the database.
+4. Apply migrations `001_initial_schema.sql` through `011_password_history.sql` in numeric order to the database.
 5. Run `npm install`, `npm run typecheck`, `npm run build`, then `npm start`.
 
 ## One-time initial owner bootstrap
@@ -65,7 +65,7 @@ No default owner, admin, password or public account-registration endpoint is pro
 
 - Passwords are verified against bcrypt hashes; plaintext passwords are never stored.
 - Newly provisioned Admin/HOD/Staff accounts and users whose reset is approved must change the supplied temporary password before accessing any protected college module. The Owner can use the bootstrap password; ordinary password changes require the current password and at least 14 characters.
-- Password changes invalidate other active sessions and create an audit event.
+- Password changes invalidate other active sessions and create an audit event. The system retains the five most recent previous password hashes and rejects reuse during password changes and reset approvals.
 - Users can inspect their own active sessions and revoke other sessions. The current session can only be ended with logout.
 - Owner can inspect/revoke Admin sessions; Admin can inspect/revoke HOD/Staff sessions. Session management keys are HMAC-derived and raw session IDs/cookies are never returned by the API. Revocations are audited.
 - Sessions are stored in PostgreSQL and use HttpOnly, SameSite=Lax cookies. Idle sessions expire after 30 minutes; active sessions have a 12-hour absolute lifetime. Each account may have at most five active sessions; a new login evicts the oldest session when needed, and the eviction is audited.
@@ -76,7 +76,7 @@ No default owner, admin, password or public account-registration endpoint is pro
 
 ## System Administrator dashboard
 
-The System Administrator can create departments, create HOD/staff accounts assigned to a department, view the institution HOD/staff directory and review HOD staff-account requests. HOD requests are limited to the requester's assigned department. Apply migrations through `010_session_management.sql`; existing administrator sessions must sign out and sign back in to refresh permissions. Department and staff data is served by the PostgreSQL API.
+The System Administrator can create departments, create HOD/staff accounts assigned to a department, view the institution HOD/staff directory and review HOD staff-account requests. HOD requests are limited to the requester's assigned department. Apply migrations through `011_password_history.sql`; existing administrator sessions must sign out and sign back in to refresh permissions. Department and staff data is served by the PostgreSQL API.
 
 ## HOD workspace
 
