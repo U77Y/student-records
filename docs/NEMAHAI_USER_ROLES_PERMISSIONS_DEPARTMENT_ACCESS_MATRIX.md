@@ -64,9 +64,9 @@ The matrix is deliberately conservative. All P/A marks require institutional app
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Institution/campus reference data: view | P | P | C | C | C | C | — | C | C | C | C | C | C | C | C | P | — |
 | Department catalogue: manage | A | P | C | — | — | — | — | — | — | — | — | — | — | — | — | P | — |
-| User account: create/invite | P | A | C | C* | — | — | — | — | — | C | — | — | — | — | — | C | — |
-| User role/scope: assign or change | A | P | C | — | — | — | — | — | — | C | — | — | — | — | — | C | — |
-| User access request: approve | A | C | A | A* | — | — | — | — | — | C | — | — | — | — | — | C | — |
+| User account: create/invite | P | A | — | C* | — | — | — | — | — | C | — | — | — | — | — | C | — |
+| User role/scope: assign or change | A | P | — | — | — | — | — | — | — | C | — | — | — | — | — | C | — |
+| User access request: approve | A | A | — | — | — | — | — | — | — | C | — | — | — | — | — | C | — |
 | Student application/enrolment: manage | — | — | C | C | P | — | — | C | — | — | — | — | — | — | — | — | — |
 | Student master record: correct | — | — | C | C | P/A* | — | — | C | C | — | — | — | — | — | — | — | — |
 | Student personal profile: view | C | — | C | C | P | C | C | C | C | — | — | — | — | C | — | — | C |
