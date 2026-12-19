@@ -742,6 +742,7 @@ try {
   const ownerRecoveryQueue = await request('/api/users/mfa-reset-requests', { cookie: ownerCookie });
   assert.ok(!ownerRecoveryQueue.data.requests.some(item => item.target_username === 'institution.owner.test'),
     'Owner must not create a self-service MFA recovery request');
+  const adminPostRecoveryCookie = await login('system.admin.test', adminPermanentPassword);
 
 
   const adminResetTemporaryLogin = await request('/api/auth/login', { method: 'POST', body: { username: 'system.admin.test', password: 'New-Admin-Password-2026!' } });
@@ -750,20 +751,20 @@ try {
 
   // Role-scoped session administration: Admin manages HOD/Staff; Owner manages Admin only.
   const managedHireCookie = await login('newly.provisioned.staff', 'Permanent-Staff-Password-2026!');
-  const adminStaffSessions = await request('/api/users/' + createdStaff.data.user.id + '/sessions', { cookie: refreshedAdminCookie });
+  const adminStaffSessions = await request('/api/users/' + createdStaff.data.user.id + '/sessions', { cookie: adminPostRecoveryCookie });
   assert.equal(adminStaffSessions.response.status, 200);
   assert.ok(adminStaffSessions.data.total >= 2, 'Admin should see active sessions for a staff account');
   const adminRevokesStaffSession = await request(
     '/api/users/' + createdStaff.data.user.id + '/sessions/' + adminStaffSessions.data.sessions[0].sessionKey,
-    { method: 'DELETE', cookie: refreshedAdminCookie }
+    { method: 'DELETE', cookie: adminPostRecoveryCookie }
   );
   assert.equal(adminRevokesStaffSession.response.status, 200);
-  const staffSessionsAfterAdminRevoke = await request('/api/users/' + createdStaff.data.user.id + '/sessions', { cookie: refreshedAdminCookie });
+  const staffSessionsAfterAdminRevoke = await request('/api/users/' + createdStaff.data.user.id + '/sessions', { cookie: adminPostRecoveryCookie });
   assert.equal(staffSessionsAfterAdminRevoke.data.total, adminStaffSessions.data.total - 1);
   const newHirePermissionCheckCookie = await login('newly.provisioned.staff', 'Permanent-Staff-Password-2026!');
   const staffCannotManageAnotherAccount = await request('/api/users/' + fixtures.staffId + '/sessions', { cookie: newHirePermissionCheckCookie });
   assert.equal(staffCannotManageAnotherAccount.response.status, 403);
-  const adminCannotManageAdminSessions = await request('/api/users/' + fixtures.adminId + '/sessions', { cookie: refreshedAdminCookie });
+  const adminCannotManageAdminSessions = await request('/api/users/' + fixtures.adminId + '/sessions', { cookie: adminPostRecoveryCookie });
   assert.equal(adminCannotManageAdminSessions.response.status, 403);
   const ownerCannotManageStaffSessions = await request('/api/users/' + createdStaff.data.user.id + '/sessions', { cookie: ownerCookie });
   assert.equal(ownerCannotManageStaffSessions.response.status, 403);
