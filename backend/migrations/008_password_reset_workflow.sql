@@ -76,3 +76,24 @@ FROM roles r
 JOIN permissions p ON p.code = 'accounts.status.manage_admin'
 WHERE r.code = 'owner'
 ON CONFLICT DO NOTHING;
+
+
+-- Audited activity visibility: Admins see HOD/Staff activity; Owners see all institution activity.
+INSERT INTO permissions (code, description) VALUES
+  ('audit.logs.read_staff', 'Read audit activity involving HOD and staff accounts'),
+  ('audit.logs.read_all', 'Read all institution audit activity')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM roles r
+JOIN permissions p ON p.code = 'audit.logs.read_staff'
+WHERE r.code = 'admin'
+ON CONFLICT DO NOTHING;
+
+INSERT INTO role_permissions (role_id, permission_id)
+SELECT r.id, p.id
+FROM roles r
+JOIN permissions p ON p.code = 'audit.logs.read_all'
+WHERE r.code = 'owner'
+ON CONFLICT DO NOTHING;
