@@ -4,6 +4,7 @@ import { env } from './config';
 export interface StoredUserSession {
   sid: string;
   expire: Date | string;
+  user_agent?: string | null;
 }
 
 export function sessionManagementKey(sid: string): string {
@@ -18,7 +19,7 @@ export function matchesSessionManagementKey(sid: string, suppliedKey: string): b
 
 export async function listActiveUserSessions(db: any, userId: string, currentSessionId: string) {
   const result = await db.query(
-    `SELECT sid, expire
+    `SELECT sid, expire, sess->'clientInfo'->>'userAgent' AS user_agent
      FROM user_sessions
      WHERE sess->'user'->>'id' = $1 AND expire > NOW()
      ORDER BY expire DESC`,
@@ -27,7 +28,8 @@ export async function listActiveUserSessions(db: any, userId: string, currentSes
   return (result.rows as StoredUserSession[]).map((row) => ({
     sessionKey: sessionManagementKey(row.sid),
     isCurrent: row.sid === currentSessionId,
-    expiresAt: row.expire
+    expiresAt: row.expire,
+    device: row.user_agent || 'Device details unavailable'
   }));
 }
 
