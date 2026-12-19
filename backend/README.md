@@ -42,7 +42,7 @@ Initial API foundation for the NEMAHAI CMIS department and identity workstream.
 
 1. Install Node.js 20+ and PostgreSQL.
 2. Create an empty database for the project.
-3. Copy `.env.example` to `.env` and set a strong random `SESSION_SECRET` (32+ characters), a dedicated random 32-byte `MFA_ENCRYPTION_KEY` (64 hex characters), and the correct `DATABASE_URL`. Keep the MFA key separate from the session secret and back it up securely; losing it makes enrolled authenticator secrets undecryptable.
+3. Copy `.env.example` to `.env` and set a strong random `SESSION_SECRET` (32+ characters), a dedicated random 32-byte `MFA_ENCRYPTION_KEY` (64 hex characters), and the correct `DATABASE_URL`. Keep the MFA key separate from the session secret and back it up securely; losing it makes enrolled authenticator secrets undecryptable. Generate it with `openssl rand -hex 32` and store it in the deployment secret manager.
 4. Apply migrations `001_initial_schema.sql` through `012_totp_mfa.sql` in numeric order to the database.
 5. Run `npm install`, `npm run typecheck`, `npm run build`, then `npm start`.
 
