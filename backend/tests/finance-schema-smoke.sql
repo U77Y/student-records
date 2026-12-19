@@ -41,6 +41,24 @@ BEGIN
       )) <> 3 THEN
     RAISE EXCEPTION 'Staff request tenant ownership constraints were not created';
   END IF;
+  IF to_regclass('public.password_reset_requests') IS NULL THEN
+    RAISE EXCEPTION 'password_reset_requests table was not created';
+  END IF;
+  IF to_regclass('public.idx_password_reset_one_pending_per_target') IS NULL THEN
+    RAISE EXCEPTION 'one-pending-reset-per-account index was not created';
+  END IF;
+  IF (SELECT COUNT(*) FROM pg_constraint
+      WHERE conname IN (
+        'password_reset_request_requester_tenant_fk',
+        'password_reset_request_target_tenant_fk',
+        'password_reset_request_reviewer_tenant_fk'
+      )) <> 3 THEN
+    RAISE EXCEPTION 'Password reset tenant ownership constraints were not created';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions
+      WHERE code IN ('password_reset.request', 'password_reset.review_staff', 'password_reset.review_admin')) <> 3 THEN
+    RAISE EXCEPTION 'Password reset permissions were not seeded';
+  END IF;
   IF (SELECT COUNT(*) FROM permissions
       WHERE code IN ('finance.payments.read', 'finance.payments.create', 'finance.payments.review')) <> 3 THEN
     RAISE EXCEPTION 'Finance permissions were not seeded';
