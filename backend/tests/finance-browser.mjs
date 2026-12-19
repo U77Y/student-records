@@ -65,8 +65,8 @@ async function seedUsers() {
       "INSERT INTO users (institution_id, username, full_name, password_hash, status, is_active, must_change_password) VALUES ($1,$2,$3,$4,'active',TRUE,$5) RETURNING id",
       [institutionId, username, username === 'finance.browser.hod' ? 'Browser Finance HOD' : username === 'finance.browser.newhire' ? 'Browser New Hire' : 'Browser Finance Staff', passwordHash, mustChangePassword]
     )).rows[0].id;
-    await pool.query('INSERT INTO user_roles (user_id, role_id) VALUES ($1,$2)', [userId, roleId]);
-    await pool.query('INSERT INTO user_departments (user_id, department_id) VALUES ($1,$2)', [userId, departmentId]);
+    await pool.query('INSERT INTO user_roles (user_id, role_id, institution_id) VALUES ($1,$2,$3)', [userId, roleId, institutionId]);
+    await pool.query('INSERT INTO user_departments (user_id, department_id, institution_id) VALUES ($1,$2,$3)', [userId, departmentId, institutionId]);
   }
   await makeUser('finance.browser.staff', staffRoleId);
   await makeUser('finance.browser.hod', hodRoleId);
