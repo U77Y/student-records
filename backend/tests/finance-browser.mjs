@@ -229,7 +229,8 @@ try {
   await staffPage.locator('#financeDateFrom').fill('');
   await staffPage.locator('#financeDateTo').fill('');
   await staffPage.locator('#financeMethod').selectOption('');
-  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 52' }).waitFor();
+  // The two decimal-precision regression payments are also pending, so the unfiltered pending count is now 54.
+  await staffPage.locator('#financeResultCount').filter({ hasText: 'Showing 50 of 54' }).waitFor();
   await staffContext.close();
 
   const hodContext = await browser.newContext();
