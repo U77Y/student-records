@@ -227,7 +227,7 @@ function render(){if(apiUser?.mustChangePassword){showForcedPasswordChange();ret
 
 function sessionExpiryLabel(value){const date=new Date(value);return Number.isNaN(date.getTime())?'Expiry unavailable':date.toLocaleString()}
 function sessionRows(sessions, onRevokeAttribute){
- return table(['Session','Expires','Action'],sessions.map(s=>'<tr><td>'+(s.isCurrent?'<b>This device (current)</b>':'Other active session')+'</td><td>'+esc(sessionExpiryLabel(s.expiresAt))+'</td><td>'+(s.isCurrent?'<span class="status active">Current</span>':'<button class="btn small danger" '+onRevokeAttribute+'="'+esc(s.sessionKey)+'">Revoke</button>')+'</td></tr>'));
+ return table(['Session','Browser / device','Expires','Action'],sessions.map(s=>'<tr><td>'+(s.isCurrent?'<b>This device (current)</b>':'Other active session')+'</td><td>'+esc(s.device||'Device details unavailable')+'</td><td>'+esc(sessionExpiryLabel(s.expiresAt))+'</td><td>'+(s.isCurrent?'<span class="status active">Current</span>':'<button class="btn small danger" '+onRevokeAttribute+'="'+esc(s.sessionKey)+'">Revoke</button>')+'</td></tr>'));
 }
 async function openOwnSessions(){
  try{
