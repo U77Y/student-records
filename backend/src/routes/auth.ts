@@ -128,7 +128,7 @@ authRouter.post('/change-password', requireAuth, async (req, res, next) => {
     );
     await client.query(
       `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
-       VALUES ($1, $2, 'password.changed', 'user', $2, $3::jsonb)`,
+       VALUES ($1, $2, 'password.changed', 'user', $2::text, $3::jsonb)`,
       [actor.institutionId, actor.id, JSON.stringify({ forced: account.must_change_password })]
     );
     await client.query('COMMIT');
