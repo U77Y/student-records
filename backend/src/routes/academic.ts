@@ -555,6 +555,11 @@ academicRouter.post('/marks',requireAuth,requirePermission('academic.marks.manag
     if(t.offering_status!=='open'){await client.query('ROLLBACK');return res.status(409).json({error:'COURSE_OFFERING_CLOSED'});}
     if(parsed.data.score>Number(t.max_score)){await client.query('ROLLBACK');return res.status(400).json({error:'MARK_EXCEEDS_MAX_SCORE'});}
     if(t.component_type==='final_exam'){
+      const issuedExam=await client.query(
+        'SELECT 1 FROM student_exam_numbers WHERE institution_id=$1 AND student_id=$2 AND academic_year=$3 AND semester_number=$4',
+        [actor.institutionId,t.student_id,t.academic_year,t.semester_number]
+      );
+      if(!issuedExam.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'EXAM_NUMBER_REQUIRED_BEFORE_FINAL_EXAM_MARKS'});}
       const status=await semesterFinancialStatus(client,actor.institutionId,t.student_id,t.academic_year,Number(t.semester_number));
       const override=await client.query(
         `SELECT 1 FROM finance_fee_overrides WHERE institution_id=$1 AND student_id=$2
@@ -689,6 +694,11 @@ academicRouter.post('/results/publish',requireAuth,requirePermission('academic.r
       );
       if(marks.rowCount!==components.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'ALL_ASSESSMENT_MARKS_REQUIRED',courseCode:course.course_code});}
       if(marks.rows.some((m:any)=>m.component_type==='final_exam')){
+        const issuedExam=await client.query(
+          'SELECT 1 FROM student_exam_numbers WHERE institution_id=$1 AND student_id=$2 AND academic_year=$3 AND semester_number=$4',
+          [actor.institutionId,st.student_id,st.academic_year,st.semester_number]
+        );
+        if(!issuedExam.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'EXAM_NUMBER_REQUIRED_BEFORE_RESULT_PUBLICATION',courseCode:course.course_code});}
         const status=await semesterFinancialStatus(client,actor.institutionId,st.student_id,st.academic_year,Number(st.semester_number));
         const override=await client.query(
           `SELECT 1 FROM finance_fee_overrides WHERE institution_id=$1 AND student_id=$2
