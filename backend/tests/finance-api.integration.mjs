@@ -563,6 +563,179 @@ try {
   assert.equal(adjustedBalance.data.balances[0].balance, '1510000.00',
     'Fee balance must include audited debit/credit adjustments');
 
+  // Semester fee policy: 50/30/20 tuition, school fee at each semester start,
+  // cumulative arrears, finance exceptions and exam-slip print gating.
+  const semesterStudentId = (await pool.query(
+    `INSERT INTO student_records
+       (institution_id,registration_number,first_name,last_name,created_by,updated_by)
+     VALUES($1,'NEM-SEM-001','Semester','Student',$2,$2) RETURNING id`,
+    [fixtures.institution,fixtures.staffId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO student_placements(institution_id,student_id,campus_name,programme_name,cohort_year,created_by)
+     VALUES($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
+    [fixtures.institution,semesterStudentId,fixtures.staffId]
+  );
+  const plan = await request('/api/finance/fees/programme-plans',{
+    method:'POST',cookie:hodCookie,
+    body:{programmeName:'Diploma in Nursing',cohortYear:2026,academicYear:'2026/2027',
+      totalTuition:1000000,schoolFeePerSemester:100000}
+  });
+  assert.equal(plan.response.status,201,`Programme fee plan creation failed: ${JSON.stringify(plan.data)}`);
+  const enrollment1 = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1,yearOfStudy:1,dueDate:'2027-01-15'}
+  });
+  assert.equal(enrollment1.response.status,201,`Semester 1 enrollment failed: ${JSON.stringify(enrollment1.data)}`);
+  assert.equal(enrollment1.data.feeAccount.tuition_due,'500000.00','Semester 1 tuition must be 50%');
+  assert.equal(enrollment1.data.feeAccount.school_fee_due,'100000.00','School fee is due each semester');
+  assert.equal(enrollment1.data.feeAccount.total_due,'600000.00');
+  const initialEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(initialEligibility.response.status,200);
+  assert.equal(initialEligibility.data.eligibility.requiredPaymentLimit,'600000.00');
+  assert.equal(initialEligibility.data.eligibility.eligibleToIssueExamNumber,false);
+  const blockedExam = await request('/api/academic/exam-numbers',{
+    method:'POST',cookie:hodCookie,body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1}
+  });
+  assert.equal(blockedExam.response.status,402);
+  assert.equal(blockedExam.data.error,'SCHOOL_FEE_PAYMENT_REQUIRED');
+  const schoolPayment = await request('/api/finance/payments',{
+    method:'POST',cookie:staffCookie,
+    body:{studentId:semesterStudentId,payerName:'Parent One',amount:100000,paymentMethod:'cash',paymentDate:'2026-12-20'}
+  });
+  assert.equal(schoolPayment.response.status,201);
+  const schoolVerified = await request('/api/finance/payments/'+schoolPayment.data.payment.id+'/review',{
+    method:'POST',cookie:hodCookie,body:{decision:'verified',reviewNote:'School fee received'}
+  });
+  assert.equal(schoolVerified.response.status,200);
+  const partialEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(partialEligibility.data.eligibility.schoolFeeSatisfied,true);
+  assert.equal(partialEligibility.data.eligibility.paidInFull,false);
+  const blockedForTuition = await request('/api/academic/exam-numbers',{
+    method:'POST',cookie:hodCookie,body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1}
+  });
+  assert.equal(blockedForTuition.response.status,402);
+  assert.equal(blockedForTuition.data.error,'FINANCE_CLEARANCE_REQUIRED');
+  const tuitionPayment = await request('/api/finance/payments',{
+    method:'POST',cookie:staffCookie,
+    body:{studentId:semesterStudentId,payerName:'Parent One',amount:500000,paymentMethod:'cash',paymentDate:'2026-12-20'}
+  });
+  assert.equal(tuitionPayment.response.status,201);
+  const tuitionVerified = await request('/api/finance/payments/'+tuitionPayment.data.payment.id+'/review',{
+    method:'POST',cookie:hodCookie,body:{decision:'verified',reviewNote:'Semester 1 tuition received'}
+  });
+  assert.equal(tuitionVerified.response.status,200);
+  const clearedEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(clearedEligibility.data.eligibility.eligibleToIssueExamNumber,true);
+  assert.equal(clearedEligibility.data.eligibility.eligibleToPrintSlip,true);
+  assert.equal(clearedEligibility.data.eligibility.eligibleToSitExam,true);
+  const examNumber = await request('/api/academic/exam-numbers',{
+    method:'POST',cookie:hodCookie,body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1}
+  });
+  assert.equal(examNumber.response.status,201,`Exam number issuance failed: ${JSON.stringify(examNumber.data)}`);
+  const printedSlip = await request('/api/academic/exam-numbers/'+examNumber.data.examNumber.id+'/print',{
+    method:'POST',cookie:hodCookie,body:{}
+  });
+  assert.equal(printedSlip.response.status,200,`Exam slip printing failed: ${JSON.stringify(printedSlip.data)}`);
+  assert.equal(printedSlip.data.slip.printCount,1);
+  assert.equal(printedSlip.data.slip.studentId.startsWith('NEM-'),true);
+  const printAudit = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM exam_slip_print_events
+     WHERE institution_id=$1 AND exam_number_id=$2 AND printed_by=$3`,
+    [fixtures.institution,examNumber.data.examNumber.id,fixtures.hodId]
+  );
+  assert.equal(printAudit.rows[0].count,1,'Every exam slip print must record the printer and timestamp');
+
+  const enrollment2 = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:2,yearOfStudy:1}
+  });
+  assert.equal(enrollment2.response.status,201);
+  assert.equal(enrollment2.data.feeAccount.tuition_due,'300000.00','Semester 2 tuition must be 30%');
+  assert.equal(enrollment2.data.feeAccount.total_due,'400000.00');
+  const enrollment3 = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:3,yearOfStudy:1}
+  });
+  assert.equal(enrollment3.response.status,201);
+  assert.equal(enrollment3.data.feeAccount.tuition_due,'200000.00','Semester 3/final tuition must be the remaining 20%');
+
+  const nextYearPlan = await request('/api/finance/fees/programme-plans',{
+    method:'POST',cookie:hodCookie,
+    body:{programmeName:'Diploma in Nursing',cohortYear:2026,academicYear:'2027/2028',
+      totalTuition:1000000,schoolFeePerSemester:100000}
+  });
+  assert.equal(nextYearPlan.response.status,201);
+  const yearTwoEnrollment = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,academicYear:'2027/2028',semesterNumber:1,yearOfStudy:2}
+  });
+  assert.equal(yearTwoEnrollment.response.status,201);
+  const yearThreePlan = await request('/api/finance/fees/programme-plans',{
+    method:'POST',cookie:hodCookie,
+    body:{programmeName:'Diploma in Nursing',cohortYear:2026,academicYear:'2028/2029',
+      totalTuition:1000000,schoolFeePerSemester:100000}
+  });
+  assert.equal(yearThreePlan.response.status,201);
+  const yearThreeEnrollment = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,academicYear:'2028/2029',semesterNumber:1,yearOfStudy:3}
+  });
+  assert.equal(yearThreeEnrollment.response.status,201,'A Year 3 student may be registered while historical debt remains visible');
+  const yearThreeEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2028%2F2029&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(yearThreeEligibility.data.eligibility.eligibleToIssueExamNumber,false);
+  assert.ok(Number(yearThreeEligibility.data.eligibility.previousDebt)>0,'Prior semester debts must carry into Year 3');
+
+  // Finance may override exam-number issuance/eligibility for a recorded reason,
+  // but the mandatory school fee and full-payment slip-print limit remain enforced.
+  const exceptionStudentId = (await pool.query(
+    `INSERT INTO student_records(institution_id,registration_number,first_name,last_name,created_by,updated_by)
+     VALUES($1,'NEM-EXC-001','Exception','Student',$2,$2) RETURNING id`,
+    [fixtures.institution,fixtures.staffId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO student_placements(institution_id,student_id,campus_name,programme_name,cohort_year,created_by)
+     VALUES($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
+    [fixtures.institution,exceptionStudentId,fixtures.staffId]
+  );
+  const exceptionEnrollment = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1,yearOfStudy:1}
+  });
+  assert.equal(exceptionEnrollment.response.status,201);
+  const exceptionSchoolPayment = await request('/api/finance/payments',{
+    method:'POST',cookie:staffCookie,
+    body:{studentId:exceptionStudentId,payerName:'Sponsor Two',amount:100000,paymentMethod:'cash',paymentDate:'2026-12-20'}
+  });
+  assert.equal(exceptionSchoolPayment.response.status,201);
+  const exceptionSchoolVerified = await request('/api/finance/payments/'+exceptionSchoolPayment.data.payment.id+'/review',{
+    method:'POST',cookie:hodCookie,body:{decision:'verified',reviewNote:'Mandatory school fee received'}
+  });
+  assert.equal(exceptionSchoolVerified.response.status,200);
+  const numberOverride = await request('/api/finance/fees/overrides',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1,
+      overrideScope:'exam_number',reason:'Approved exceptional exam registration case'}
+  });
+  assert.equal(numberOverride.response.status,201);
+  const overrideExamNumber = await request('/api/academic/exam-numbers',{
+    method:'POST',cookie:hodCookie,body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1}
+  });
+  assert.equal(overrideExamNumber.response.status,201,'Finance HOD exception should permit exam number after mandatory school fee is paid');
+  const blockedPrint = await request('/api/academic/exam-numbers/'+overrideExamNumber.data.examNumber.id+'/print',{
+    method:'POST',cookie:hodCookie,body:{}
+  });
+  assert.equal(blockedPrint.response.status,402,'Exam slip must not print below the full semester limit even after exam-number override');
+  const eligibilityOverride = await request('/api/finance/fees/overrides',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1,
+      overrideScope:'exam_eligibility',reason:'Approved exceptional exam sitting permission'}
+  });
+  assert.equal(eligibilityOverride.response.status,201);
+  const exceptionEligibility = await request('/api/academic/eligibility?studentId='+exceptionStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(exceptionEligibility.data.eligibility.eligibleToSitExam,true);
+  assert.equal(exceptionEligibility.data.eligibility.eligibleToPrintSlip,false);
+
   const history = await request(`/api/finance/payments/${paymentId}/events`, { cookie: hodCookie });
   assert.equal(history.response.status, 200);
   assert.deepEqual(history.data.events.map((event) => event.event_type), ['submitted', 'verified']);
