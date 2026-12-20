@@ -48,18 +48,18 @@ async function seedUsers() {
     [institutionId]
   )).rows[0].id;
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','mfa.reset.review_staff','students.portal.manage','student.portal.access','students.read')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','mfa.reset.review_staff','students.portal.manage','student.portal.access','students.read','academic.courses.manage','academic.marks.manage','academic.grading.manage','academic.results.read','academic.results.publish','certificates.templates.manage','certificates.requests.create','certificates.requests.read','certificates.clearance.review','certificates.requests.approve','certificates.requests.submit','certificates.external.verify')"
   );
-  assert.equal(grants.rows.length, 15, 'Finance fees, academic semester/exam, Student Registry, Student Portal and MFA permissions must exist after migrations');
+  assert.equal(grants.rows.length, 27, 'Finance, Academic Records, Certificate Tracking, Student Registry, Student Portal and MFA permissions must exist after migrations');
   for (const grant of grants.rows) {
-    if (grant.code === 'student.portal.access') {
+    if (['student.portal.access','academic.results.read','certificates.requests.create','certificates.requests.read'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [studentRoleId, grant.id]);
     } else if (grant.code === 'students.portal.manage') {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRoleId, grant.id]);
     } else if (['finance.payments.read','finance.payments.create','finance.fees.read'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRoleId, grant.id]);
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
-    } else if (['finance.payments.review','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read'].includes(grant.code)) {
+    } else if (['finance.payments.review','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','academic.courses.manage','academic.marks.manage','academic.grading.manage','academic.results.read','academic.results.publish','certificates.templates.manage','certificates.requests.create','certificates.requests.read','certificates.clearance.review','certificates.requests.approve','certificates.requests.submit','certificates.external.verify'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
     } else {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRoleId, grant.id]);
@@ -458,6 +458,8 @@ try {
   await studentPage.locator('#forcedPasswordForm').waitFor({ state: 'detached' });
   await studentPage.locator('#studentPortalProfile').getByText(portalUsername).waitFor();
   await studentPage.locator('#studentPortalSemesters').getByText('Not eligible').waitFor();
+  await studentPage.locator('#studentPortalTranscript').getByText('No published results are available yet.').waitFor();
+  await studentPage.locator('#studentPortalCertificates').getByText('No document requests yet.').waitFor();
   const studentPortalMe = await studentPage.evaluate(async () => {
     const response = await fetch('/api/auth/me');
     return response.json();
