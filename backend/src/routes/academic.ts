@@ -8,7 +8,7 @@ export const academicRouter = Router();
 const yearSchema = z.string().regex(/^\d{4}\/\d{4}$/);
 const semesterSchema = z.number().int().min(1).max(3);
 
-async function semesterFinancialStatus(
+export async function semesterFinancialStatus(
   db: { query: (sql: string, values?: unknown[]) => Promise<any> },
   institutionId: string,
   studentId: string,
