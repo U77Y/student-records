@@ -8,6 +8,7 @@ export const studentsRouter = Router();
 const statusSchema = z.enum(['enrolled', 'deferred', 'withdrawn', 'completed']);
 const createSchema = z.object({
   registrationNumber: z.string().trim().min(2).max(100).transform((value) => value.toUpperCase()),
+  nactvetNumber: z.string().trim().min(1).max(100).transform(value => value.toUpperCase()).optional().nullable(),
   firstName: z.string().trim().min(1).max(100),
   middleName: z.string().trim().max(100).optional().nullable(),
   lastName: z.string().trim().min(1).max(100),
@@ -20,7 +21,7 @@ const createSchema = z.object({
 const updateSchema = createSchema;
 
 const studentSelect = `
-  SELECT s.id, s.registration_number, s.first_name, s.middle_name, s.last_name,
+  SELECT s.id, s.nemahai_student_id, s.nactvet_number, s.registration_number, s.first_name, s.middle_name, s.last_name,
          s.student_status, s.created_at, s.updated_at,
          p.campus_name, p.programme_name, p.cohort_year,
          p.effective_from AS placement_effective_from
@@ -33,6 +34,8 @@ const studentSelect = `
 function toStudent(row: any) {
   return {
     id: row.id,
+    studentId: row.nemahai_student_id,
+    nactvetNumber: row.nactvet_number,
     registrationNumber: row.registration_number,
     firstName: row.first_name,
     middleName: row.middle_name,
@@ -111,12 +114,12 @@ studentsRouter.post('/', requireAuth, requirePermission('students.create'), asyn
     await client.query('BEGIN');
     const inserted = await client.query(
       `INSERT INTO student_records
-         (institution_id, registration_number, first_name, middle_name, last_name,
+         (institution_id, registration_number, nactvet_number, first_name, middle_name, last_name,
           student_status, created_by, updated_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$7)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)
        RETURNING id`,
-      [actor.institutionId, parsed.data.registrationNumber, parsed.data.firstName,
-       parsed.data.middleName || null, parsed.data.lastName, parsed.data.studentStatus, actor.id]
+      [actor.institutionId, parsed.data.registrationNumber, parsed.data.nactvetNumber || null,
+       parsed.data.firstName, parsed.data.middleName || null, parsed.data.lastName, parsed.data.studentStatus, actor.id]
     );
     const studentId = inserted.rows[0].id;
     await client.query(
@@ -129,7 +132,7 @@ studentsRouter.post('/', requireAuth, requirePermission('students.create'), asyn
     await client.query(
       `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
        VALUES ($1,$2,'student.registered','student',$3,$4::jsonb)`,
-      [actor.institutionId, actor.id, studentId, JSON.stringify({ registrationNumber: parsed.data.registrationNumber })]
+      [actor.institutionId, actor.id, studentId, JSON.stringify({ registrationNumber: parsed.data.registrationNumber, nactvetNumber: parsed.data.nactvetNumber || null })]
     );
     const result = await client.query(
       `${studentSelect} WHERE s.id = $1 AND s.institution_id = $2`,
@@ -141,6 +144,9 @@ studentsRouter.post('/', requireAuth, requirePermission('students.create'), asyn
     try { await client.query('ROLLBACK'); } catch {}
     if (error.code === '23505' && error.constraint === 'student_records_registration_unique') {
       return res.status(409).json({ error: 'REGISTRATION_NUMBER_ALREADY_EXISTS' });
+    }
+    if (error.code === '23505' && error.constraint === 'student_records_nactvet_number_unique') {
+      return res.status(409).json({ error: 'NACTVET_NUMBER_ALREADY_LINKED' });
     }
     next(error);
   } finally { client.release(); }
@@ -156,7 +162,7 @@ studentsRouter.patch('/:id', requireAuth, requirePermission('students.update'), 
   try {
     await client.query('BEGIN');
     const existing = await client.query(
-      `SELECT s.id, s.registration_number, s.first_name, s.middle_name, s.last_name,
+      `SELECT s.id, s.registration_number, s.nactvet_number, s.first_name, s.middle_name, s.last_name,
               s.student_status, p.campus_name, p.programme_name, p.cohort_year
        FROM student_records s
        JOIN student_placements p ON p.student_id = s.id AND p.institution_id = s.institution_id
@@ -172,11 +178,11 @@ studentsRouter.patch('/:id', requireAuth, requirePermission('students.update'), 
     const before = existing.rows[0];
     await client.query(
       `UPDATE student_records
-       SET registration_number = $3, first_name = $4, middle_name = $5, last_name = $6,
-           student_status = $7, updated_by = $8, updated_at = NOW()
+       SET registration_number = $3, nactvet_number = $4, first_name = $5, middle_name = $6, last_name = $7,
+           student_status = $8, updated_by = $9, updated_at = NOW()
        WHERE id = $1 AND institution_id = $2`,
-      [id.data, actor.institutionId, parsed.data.registrationNumber, parsed.data.firstName,
-       parsed.data.middleName || null, parsed.data.lastName, parsed.data.studentStatus, actor.id]
+      [id.data, actor.institutionId, parsed.data.registrationNumber, parsed.data.nactvetNumber || null,
+       parsed.data.firstName, parsed.data.middleName || null, parsed.data.lastName, parsed.data.studentStatus, actor.id]
     );
     const placementChanged = before.campus_name !== parsed.data.campusName ||
       before.programme_name !== parsed.data.programmeName ||
@@ -200,6 +206,7 @@ studentsRouter.patch('/:id', requireAuth, requirePermission('students.update'), 
        VALUES ($1,$2,'student.updated','student',$3,$4::jsonb)`,
       [actor.institutionId, actor.id, id.data, JSON.stringify({
         registrationNumberChanged: before.registration_number !== parsed.data.registrationNumber,
+        nactvetNumberChanged: before.nactvet_number !== (parsed.data.nactvetNumber || null),
         placementChanged,
         statusChanged: before.student_status !== parsed.data.studentStatus
       })]
@@ -214,6 +221,9 @@ studentsRouter.patch('/:id', requireAuth, requirePermission('students.update'), 
     try { await client.query('ROLLBACK'); } catch {}
     if (error.code === '23505' && error.constraint === 'student_records_registration_unique') {
       return res.status(409).json({ error: 'REGISTRATION_NUMBER_ALREADY_EXISTS' });
+    }
+    if (error.code === '23505' && error.constraint === 'student_records_nactvet_number_unique') {
+      return res.status(409).json({ error: 'NACTVET_NUMBER_ALREADY_LINKED' });
     }
     next(error);
   } finally { client.release(); }
