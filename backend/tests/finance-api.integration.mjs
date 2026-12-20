@@ -119,6 +119,7 @@ async function seed() {
     institution,
     studentRole,
     finance,
+    ict,
     foreignInstitution,
     foreignFinance,
     foreignUserId,
@@ -174,6 +175,8 @@ async function waitForServer() {
 
 try {
   const fixtures = await seed();
+  await pool.query('INSERT INTO user_departments(user_id,department_id,institution_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+    [fixtures.hodId,fixtures.ict,fixtures.institution]);
   const studentId = (await pool.query(
     `INSERT INTO student_records
        (institution_id, registration_number, first_name, last_name, created_by, updated_by)
@@ -878,6 +881,90 @@ try {
   assert.equal(studentTranscript.response.status,200,'Student portal account can view its own published transcript');
   const crossStudentTranscript = await request('/api/academic/transcripts/'+studentId,{cookie:studentCookie});
   assert.equal(crossStudentTranscript.response.status,404,'Student must not access another student transcript');
+
+  // Certificate tracking: configured departmental clearance, approval,
+  // NACTVET submission, correction loop, verification and immutable event trail.
+  const financeTemplate = await request('/api/certificates/templates',{
+    method:'POST',cookie:hodCookie,
+    body:{certificateType:'certificate',departmentId:fixtures.finance,clearanceName:'Finance debt clearance',sortOrder:1}
+  });
+  assert.equal(financeTemplate.response.status,201,JSON.stringify(financeTemplate.data));
+  const academicTemplate = await request('/api/certificates/templates',{
+    method:'POST',cookie:hodCookie,
+    body:{certificateType:'certificate',departmentId:fixtures.ict,clearanceName:'Academic records clearance',sortOrder:2}
+  });
+  assert.equal(academicTemplate.response.status,201,JSON.stringify(academicTemplate.data));
+  const certificateRequest = await request('/api/certificates/requests',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,certificateType:'certificate',requestReason:'Programme completion certificate processing'}
+  });
+  assert.equal(certificateRequest.response.status,201,JSON.stringify(certificateRequest.data));
+  const certificateDetail = await request('/api/certificates/requests/'+certificateRequest.data.request.id,{cookie:hodCookie});
+  assert.equal(certificateDetail.response.status,200);
+  assert.equal(certificateDetail.data.clearances.length,2,'A request must inherit every configured mandatory office clearance');
+  const prematureApproval = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/approve',{
+    method:'POST',cookie:hodCookie,body:{}
+  });
+  assert.equal(prematureApproval.response.status,409,'Certificate approval must be blocked until all required offices clear the student');
+  const financeClearance = certificateDetail.data.clearances.find(x=>x.department_id===fixtures.finance);
+  const academicClearance = certificateDetail.data.clearances.find(x=>x.department_id===fixtures.ict);
+  const financeCleared = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/clearances/'+financeClearance.id+'/review',{
+    method:'POST',cookie:hodCookie,body:{decision:'cleared',notes:'Finance account reconciled and no outstanding balance'}
+  });
+  assert.equal(financeCleared.response.status,200);
+  assert.equal(financeCleared.data.requestStatus,'clearance_pending');
+  const academicCleared = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/clearances/'+academicClearance.id+'/review',{
+    method:'POST',cookie:hodCookie,body:{decision:'cleared',notes:'Academic completion and results verified'}
+  });
+  assert.equal(academicCleared.response.status,200);
+  assert.equal(academicCleared.data.requestStatus,'cleared');
+  const certificateApproved = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/approve',{
+    method:'POST',cookie:hodCookie,body:{}
+  });
+  assert.equal(certificateApproved.response.status,200);
+  const nactvetSubmitted = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/submit',{
+    method:'POST',cookie:hodCookie,
+    body:{nactvetReference:'NACTVET-TEST-2026-001',notes:'Submission recorded by the college registry'}
+  });
+  assert.equal(nactvetSubmitted.response.status,200);
+  const correctionRequired = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/external-status',{
+    method:'POST',cookie:hodCookie,
+    body:{externalStatus:'correction_required',notes:'NACTVET requested a corrected academic record reference'}
+  });
+  assert.equal(correctionRequired.response.status,200);
+  const resubmitted = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/submit',{
+    method:'POST',cookie:hodCookie,
+    body:{nactvetReference:'NACTVET-TEST-2026-001-R1',notes:'Corrected supporting information resubmitted'}
+  });
+  assert.equal(resubmitted.response.status,200);
+  const externallyVerified = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/external-status',{
+    method:'POST',cookie:hodCookie,
+    body:{externalStatus:'verified',notes:'Verification confirmed against NACTVET response'}
+  });
+  assert.equal(externallyVerified.response.status,200);
+  assert.equal(externallyVerified.data.status,'verified');
+  const verifiedCertificate = await request('/api/certificates/requests/'+certificateRequest.data.request.id,{cookie:hodCookie});
+  assert.equal(verifiedCertificate.data.request.external_status,'verified');
+  assert.equal(verifiedCertificate.data.request.nactvet_reference,'NACTVET-TEST-2026-001-R1');
+  assert.ok(verifiedCertificate.data.events.length>=8,'Every clearance, approval, submission and external status transition must be retained');
+  const certificateAudit = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM audit_logs
+     WHERE institution_id=$1 AND entity_type='certificate_request' AND entity_id=$2`,
+    [fixtures.institution,certificateRequest.data.request.id]
+  );
+  assert.ok(certificateAudit.rows[0].count>=4,'Certificate request workflow actions must be audited');
+  const studentCertificateRequest = await request('/api/certificates/requests',{
+    method:'POST',cookie:studentCookie,
+    body:{studentId:semesterStudentId,certificateType:'certificate',requestReason:'Student self-service request'}
+  });
+  assert.equal(studentCertificateRequest.response.status,201);
+  const crossStudentCertificateRequest = await request('/api/certificates/requests',{
+    method:'POST',cookie:studentCookie,
+    body:{studentId,certificateType:'certificate',requestReason:'Attempt to request another student document'}
+  });
+  assert.equal(crossStudentCertificateRequest.response.status,403);
+  const hiddenCertificateRequest = await request('/api/certificates/requests/'+certificateRequest.data.request.id,{cookie:studentCookie});
+  assert.equal(hiddenCertificateRequest.response.status,404,'Student must not access another student certificate request');
 
   // Finance may override exam-number issuance/eligibility for a recorded reason,
   // but the mandatory school fee and full-payment slip-print limit remain enforced.
