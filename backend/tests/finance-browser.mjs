@@ -457,7 +457,7 @@ try {
   await studentPage.locator('#forcedPasswordForm button[type="submit"]').click();
   await studentPage.locator('#forcedPasswordForm').waitFor({ state: 'detached' });
   await studentPage.locator('#studentPortalProfile').getByText(portalUsername).waitFor();
-  await studentPage.locator('#studentPortalSemesters').getByText('Not eligible').waitFor();
+  await studentPage.locator('#studentPortalSemesters').getByText('No semester registrations are linked to your Student ID yet.').waitFor();
   await studentPage.locator('#studentPortalTranscript').getByText('No published results are available yet.').waitFor();
   await studentPage.locator('#studentPortalCertificates').getByText('No document requests yet.').waitFor();
   const studentPortalMe = await studentPage.evaluate(async () => {
