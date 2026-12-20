@@ -690,6 +690,24 @@ try {
     [fixtures.institution,examNumber.data.examNumber.id,portalAccount.data.account.id]
   );
   assert.equal(studentPrintAudit.rows[0].count,1,'Student self-print must record the student account and timestamp');
+  const secondPortalAccount = await request('/api/students/'+studentId+'/portal-account',{
+    method:'POST',cookie:adminCookie,body:{}
+  });
+  assert.equal(secondPortalAccount.response.status,201);
+  const secondStudentCookie = await login(
+    secondPortalAccount.data.account.username,secondPortalAccount.data.temporaryPassword
+  );
+  const secondStudentPassword = await request('/api/auth/change-password',{
+    method:'POST',cookie:secondStudentCookie,
+    body:{currentPassword:secondPortalAccount.data.temporaryPassword,newPassword:'Second-Student-Portal-Password-2026!'}
+  });
+  assert.equal(secondStudentPassword.response.status,200);
+  const crossStudentSlip = await request(
+    '/api/student-portal/exam-slips/'+examNumber.data.examNumber.id+'/print',
+    {method:'POST',cookie:secondStudentCookie,body:{}}
+  );
+  assert.equal(crossStudentSlip.response.status,404,
+    'A student portal account must never view or print another student\'s Exam Slip');
   const printableEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
   assert.equal(printableEligibility.data.eligibility.eligibleToPrintSlip,true,'A fully paid student can print only after the Exam Number has been issued');
   const printedSlip = await request('/api/academic/exam-numbers/'+examNumber.data.examNumber.id+'/print',{
