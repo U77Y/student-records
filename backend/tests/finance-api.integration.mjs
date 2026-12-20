@@ -451,6 +451,20 @@ try {
       feeCode: 'REGISTRATION', feeName: 'Registration fee', amount: 1800000 }
   });
   assert.equal(staffFeeScheduleDenied.response.status, 403, 'Finance staff may read fee data but cannot configure fee schedules');
+  const duplicateTuitionScheduleRejected = await request('/api/finance/fees/schedules', {
+    method: 'POST', cookie: hodCookie,
+    body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
+      feeCode: 'TUITION', feeName: 'Tuition fee', amount: 1800000 }
+  });
+  assert.equal(duplicateTuitionScheduleRejected.response.status, 409,
+    'Tuition must be defined once in the 50/30/20 programme fee plan, not duplicated as an ancillary fee schedule');
+  const duplicateSchoolFeeRejected = await request('/api/finance/fees/schedules', {
+    method: 'POST', cookie: hodCookie,
+    body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
+      feeCode: 'SCHOOL_FEE', feeName: 'School fee', amount: 100000 }
+  });
+  assert.equal(duplicateSchoolFeeRejected.response.status, 409,
+    'Mandatory school fees must use the semester fee plan rather than a separate duplicate schedule');
   const createdFeeSchedule = await request('/api/finance/fees/schedules', {
     method: 'POST', cookie: hodCookie,
     body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
