@@ -131,15 +131,17 @@ studentsRouter.post('/', requireAuth, requirePermission('students.create'), asyn
        VALUES ($1,$2,'student.registered','student',$3,$4::jsonb)`,
       [actor.institutionId, actor.id, studentId, JSON.stringify({ registrationNumber: parsed.data.registrationNumber })]
     );
-    await client.query('COMMIT');
-    const result = await pool.query(
+    const result = await client.query(
       `${studentSelect} WHERE s.id = $1 AND s.institution_id = $2`,
       [studentId, actor.institutionId]
     );
+    await client.query('COMMIT');
     res.status(201).json({ student: toStudent(result.rows[0]) });
   } catch (error: any) {
-    await client.query('ROLLBACK');
-    if (error.code === '23505') return res.status(409).json({ error: 'REGISTRATION_NUMBER_ALREADY_EXISTS' });
+    try { await client.query('ROLLBACK'); } catch {}
+    if (error.code === '23505' && error.constraint === 'student_records_registration_unique') {
+      return res.status(409).json({ error: 'REGISTRATION_NUMBER_ALREADY_EXISTS' });
+    }
     next(error);
   } finally { client.release(); }
 });
@@ -202,15 +204,17 @@ studentsRouter.patch('/:id', requireAuth, requirePermission('students.update'), 
         statusChanged: before.student_status !== parsed.data.studentStatus
       })]
     );
-    await client.query('COMMIT');
-    const result = await pool.query(
+    const result = await client.query(
       `${studentSelect} WHERE s.id = $1 AND s.institution_id = $2`,
       [id.data, actor.institutionId]
     );
+    await client.query('COMMIT');
     res.json({ student: toStudent(result.rows[0]) });
   } catch (error: any) {
-    await client.query('ROLLBACK');
-    if (error.code === '23505') return res.status(409).json({ error: 'REGISTRATION_NUMBER_ALREADY_EXISTS' });
+    try { await client.query('ROLLBACK'); } catch {}
+    if (error.code === '23505' && error.constraint === 'student_records_registration_unique') {
+      return res.status(409).json({ error: 'REGISTRATION_NUMBER_ALREADY_EXISTS' });
+    }
     next(error);
   } finally { client.release(); }
 });
