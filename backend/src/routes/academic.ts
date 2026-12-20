@@ -59,7 +59,7 @@ async function semesterFinancialStatus(
        t.amount::text AS semester_assessed_to_date,
        pay.amount::text AS verified_paid_amount,
        adj.debit::text AS debit_adjustments,adj.credit::text AS credit_adjustments,
-       GREATEST(0,l.amount+p.amount+adj.debit-adj.credit)::numeric(14,2)::text AS prior_debt,
+       GREATEST(0,l.amount+p.amount+adj.debit-adj.credit-pay.amount)::numeric(14,2)::text AS prior_debt,
        GREATEST(0,l.amount+t.amount+adj.debit-adj.credit)::numeric(14,2)::text AS required_payment_limit,
        LEAST(c.school_fee_due,GREATEST(0,pay.amount-GREATEST(0,l.amount+p.amount+adj.debit-adj.credit)))::numeric(14,2)::text AS school_fee_paid,
        GREATEST(0,pay.amount-GREATEST(0,l.amount+p.amount+adj.debit-adj.credit)-c.school_fee_due)::numeric(14,2)::text AS tuition_paid_to_date
