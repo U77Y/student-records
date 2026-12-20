@@ -215,6 +215,21 @@ try {
   assert.equal(updated.data.student.nactvetNumber, 'NACTVET-TEST-001');
   const byNactvet = await request('/api/students?q=NACTVET-TEST-001', { cookie: adminCookie });
   assert.equal(byNactvet.data.students[0].studentId, created.data.student.studentId, 'NACTVET number must link to the existing permanent NEMAHAI Student ID');
+  const duplicateNactvet = await request('/api/students', {
+    method: 'POST', cookie: adminCookie,
+    body: { registrationNumber: 'NEM-REG-002', nactvetNumber: 'NACTVET-TEST-001',
+      firstName: 'Different', lastName: 'Person', campusName: 'Main Campus',
+      programmeName: 'Diploma in Nursing', cohortYear: 2026 }
+  });
+  assert.equal(duplicateNactvet.response.status, 409, 'A NACTVET number cannot be linked to two NEMAHAI student records');
+  const attemptedStudentIdChange = await request('/api/students/'+studentId, {
+    method: 'PATCH', cookie: adminCookie,
+    body: { registrationNumber: 'NEM-REG-001', studentId: 'NEM-2026-999999',
+      nactvetNumber: 'NACTVET-TEST-001', firstName: 'Asha', middleName: 'Neema',
+      lastName: 'Mushi', campusName: 'Second Campus',
+      programmeName: 'Diploma in Medical Imaging', cohortYear: 2027, studentStatus: 'deferred' }
+  });
+  assert.equal(attemptedStudentIdChange.response.status, 400, 'Permanent NEMAHAI Student ID cannot be edited through the API');
 
   const placements = await pool.query(
     'SELECT campus_name, programme_name, effective_from, effective_to FROM student_placements WHERE student_id = $1 ORDER BY effective_from',
