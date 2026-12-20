@@ -145,6 +145,91 @@ BEGIN
       WHERE code IN ('finance.payments.read', 'finance.payments.create', 'finance.payments.review')) <> 3 THEN
     RAISE EXCEPTION 'Finance permissions were not seeded';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'finance_payments'
+      AND column_name = 'student_id' AND is_nullable = 'YES'
+  ) THEN
+    RAISE EXCEPTION 'Finance payment Registry link must be nullable for historical records';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'finance_payments_student_tenant_fk'
+      AND contype = 'f'
+  ) THEN
+    RAISE EXCEPTION 'Finance payment must enforce institution-scoped Student Registry ownership';
+  END IF;
+  IF to_regclass('public.idx_finance_payments_student_id') IS NULL THEN
+    RAISE EXCEPTION 'Finance Student Registry lookup index was not created';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='users' AND column_name='student_id'
+  ) OR to_regclass('public.users_student_portal_account_unique') IS NULL THEN
+    RAISE EXCEPTION 'Student portal account link or one-account-per-student index is missing';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='student_exam_numbers'
+      AND column_name='student_name_snapshot'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='student_exam_numbers'
+      AND column_name='nactvet_number_snapshot'
+  ) THEN
+    RAISE EXCEPTION 'Exam Number identity snapshots are missing';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions
+      WHERE code IN ('students.portal.manage','student.portal.access')) <> 2 THEN
+    RAISE EXCEPTION 'Student Portal permissions were not seeded';
+  END IF;
+  IF to_regclass('public.fee_schedules') IS NULL
+     OR to_regclass('public.student_fee_assessments') IS NULL
+     OR to_regclass('public.student_fee_adjustments') IS NULL
+     OR to_regclass('public.student_fee_balances') IS NULL THEN
+    RAISE EXCEPTION 'Fee schedule, assessment, adjustment or balance view is missing';
+  END IF;
+  IF (SELECT COUNT(*) FROM pg_trigger
+      WHERE tgname IN ('student_fee_assessments_no_update_delete','student_fee_adjustments_no_update_delete')
+        AND NOT tgisinternal) <> 2 THEN
+    RAISE EXCEPTION 'Student fee assessments and adjustments must be append-only';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions
+      WHERE code IN ('finance.fees.read','finance.fees.manage','finance.fees.adjust')) <> 3 THEN
+    RAISE EXCEPTION 'Finance fee permissions were not seeded';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_name='student_records' AND column_name='nemahai_student_id' AND is_nullable='NO')
+     OR NOT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_name='student_records' AND column_name='nactvet_number') THEN
+    RAISE EXCEPTION 'Separate NEMAHAI Student ID and optional NACTVET number are required';
+  END IF;
+  IF to_regclass('public.student_records_nactvet_number_unique') IS NULL THEN
+    RAISE EXCEPTION 'NACTVET number must be unique within the institution';
+  END IF;
+  IF to_regclass('public.fee_programme_plans') IS NULL
+     OR to_regclass('public.academic_semester_enrollments') IS NULL
+     OR to_regclass('public.student_semester_accounts') IS NULL
+     OR to_regclass('public.finance_fee_overrides') IS NULL
+     OR to_regclass('public.student_exam_numbers') IS NULL
+     OR to_regclass('public.exam_slip_print_events') IS NULL THEN
+    RAISE EXCEPTION 'NEMAHAI semester fee, override, exam or print audit schema is incomplete';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_name='finance_payments' AND column_name='payer_name') THEN
+    RAISE EXCEPTION 'Finance payment must capture the actual payer identity';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions WHERE code IN
+      ('academic.enrollment.manage','academic.exam.issue','academic.exam.print',
+       'academic.exam.read','finance.fees.override')) <> 5 THEN
+    RAISE EXCEPTION 'Academic and finance exam-control permissions were not seeded';
+  END IF;
+  IF (SELECT COUNT(*) FROM pg_trigger WHERE tgname IN
+      ('student_semester_accounts_no_update_delete','finance_fee_overrides_no_update_delete',
+       'student_exam_numbers_no_update_delete','exam_slip_print_events_no_update_delete')
+      AND NOT tgisinternal) <> 4 THEN
+    RAISE EXCEPTION 'Semester charges, finance overrides, exam numbers and print events must be append-only';
+  END IF;
   IF (SELECT COUNT(*) FROM pg_constraint
       WHERE conname IN (
         'roles_id_institution_unique',
@@ -160,6 +245,30 @@ BEGIN
         'audit_logs_actor_tenant_fk'
       )) <> 11 THEN
     RAISE EXCEPTION 'Identity and organization tenant ownership constraints were not created';
+  END IF;
+  IF (SELECT COUNT(*) FROM information_schema.tables
+      WHERE table_schema='public' AND table_name IN
+       ('academic_courses','academic_course_offerings','academic_course_enrollments',
+        'academic_assessment_components','academic_marks','academic_mark_events',
+        'academic_grading_scales','academic_course_results')) <> 8 THEN
+    RAISE EXCEPTION 'Academic course, assessment, marks and result tables are incomplete';
+  END IF;
+  IF (SELECT COUNT(*) FROM information_schema.tables
+      WHERE table_schema='public' AND table_name IN
+       ('certificate_clearance_templates','certificate_requests','certificate_clearances','certificate_request_events')) <> 4 THEN
+    RAISE EXCEPTION 'Certificate clearance and NACTVET tracking tables are incomplete';
+  END IF;
+  IF (SELECT COUNT(*) FROM pg_trigger
+      WHERE tgname IN ('academic_mark_events_no_update_delete','academic_course_results_no_update_delete',
+                       'certificate_request_events_no_update_delete') AND NOT tgisinternal) <> 3 THEN
+    RAISE EXCEPTION 'Academic history, published results and certificate events must be append-only';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions WHERE code IN
+      ('academic.courses.manage','academic.marks.manage','academic.grading.manage',
+       'academic.results.read','academic.results.publish','certificates.templates.manage',
+       'certificates.requests.create','certificates.requests.read','certificates.clearance.review',
+       'certificates.requests.approve','certificates.requests.submit','certificates.external.verify')) <> 12 THEN
+    RAISE EXCEPTION 'Academic Records and Certificate Tracking permissions are incomplete';
   END IF;
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns

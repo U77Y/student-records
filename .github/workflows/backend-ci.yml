@@ -9,6 +9,7 @@ on:
     paths:
       - 'backend/**'
       - 'index.html'
+      - 'package.json'
       - 'scripts/**'
       - '.github/workflows/backend-ci.yml'
   push:
@@ -46,6 +47,8 @@ jobs:
         run: npm audit --audit-level=high
       - name: Typecheck
         run: npm run typecheck
+      - name: Verify root project command delegates to backend
+        run: npm --prefix .. run typecheck
       - name: Build
         run: npm run build
       - name: Verify production configuration security
@@ -77,7 +80,7 @@ jobs:
         uses: actions/checkout@v4
       - name: Apply all database migrations
         run: |
-          for migration in migrations/001_initial_schema.sql migrations/002_account_provisioning.sql migrations/003_owner_dashboard.sql migrations/004_admin_dashboard.sql migrations/005_finance_payments.sql migrations/006_finance_tenant_integrity.sql migrations/007_audit_and_request_integrity.sql migrations/008_password_reset_workflow.sql migrations/009_forced_password_change.sql migrations/010_session_management.sql migrations/011_password_history.sql migrations/012_totp_mfa.sql migrations/013_mfa_recovery_workflow.sql migrations/014_mfa_setup_expiry.sql migrations/015_totp_replay_protection.sql migrations/016_identity_tenant_integrity.sql; do
+          for migration in migrations/001_initial_schema.sql migrations/002_account_provisioning.sql migrations/003_owner_dashboard.sql migrations/004_admin_dashboard.sql migrations/005_finance_payments.sql migrations/006_finance_tenant_integrity.sql migrations/007_audit_and_request_integrity.sql migrations/008_password_reset_workflow.sql migrations/009_forced_password_change.sql migrations/010_session_management.sql migrations/011_password_history.sql migrations/012_totp_mfa.sql migrations/013_mfa_recovery_workflow.sql migrations/014_mfa_setup_expiry.sql migrations/015_totp_replay_protection.sql migrations/016_identity_tenant_integrity.sql migrations/017_student_registry.sql migrations/018_finance_student_registry_link.sql migrations/019_finance_fees_and_balances.sql migrations/020_nemahai_admission_semester_exams.sql migrations/021_finance_payer_identity.sql migrations/022_student_portal_accounts.sql migrations/023_academic_records.sql migrations/024_certificate_tracking.sql; do
             echo "Applying $migration"
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
           done
@@ -91,8 +94,35 @@ jobs:
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/finance-schema-smoke.sql
       - name: Build API for integration tests
         run: npm run build
+      - name: Smoke test root npm run dev runtime
+        working-directory: .
+        env:
+          NODE_ENV: test
+          SESSION_SECRET: root-runtime-smoke-session-secret-at-least-32-characters
+          APP_ORIGIN: http://localhost:4000
+          PORT: 4000
+        run: |
+          setsid npm run dev > /tmp/nemahai-dev.log 2>&1 &
+          DEV_PID=$!
+          trap 'kill -- -"$DEV_PID" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 40); do
+            if curl -fsS http://localhost:4000/api/health > /tmp/nemahai-health.json; then
+              break
+            fi
+            if ! kill -0 "$DEV_PID" 2>/dev/null; then
+              cat /tmp/nemahai-dev.log
+              exit 1
+            fi
+            sleep 1
+          done
+          grep -q '"status":"ok","database":"connected"' /tmp/nemahai-health.json
+          curl -fsS http://localhost:4000/ | grep -qi 'NEMAHAI'
+          kill -- -"$DEV_PID" 2>/dev/null || true
+          wait "$DEV_PID" 2>/dev/null || true
       - name: Run Finance API integration tests
         run: NODE_ENV=test npm run test:finance-integration
+      - name: Run Student Registry API integration tests
+        run: NODE_ENV=test npm run test:students-integration
 
   finance-browser:
     runs-on: ubuntu-latest
@@ -127,7 +157,7 @@ jobs:
           node-version: 20
       - name: Apply database migrations
         run: |
-          for migration in migrations/001_initial_schema.sql migrations/002_account_provisioning.sql migrations/003_owner_dashboard.sql migrations/004_admin_dashboard.sql migrations/005_finance_payments.sql migrations/006_finance_tenant_integrity.sql migrations/007_audit_and_request_integrity.sql migrations/008_password_reset_workflow.sql migrations/009_forced_password_change.sql migrations/010_session_management.sql migrations/011_password_history.sql migrations/012_totp_mfa.sql migrations/013_mfa_recovery_workflow.sql migrations/014_mfa_setup_expiry.sql migrations/015_totp_replay_protection.sql migrations/016_identity_tenant_integrity.sql; do
+          for migration in migrations/001_initial_schema.sql migrations/002_account_provisioning.sql migrations/003_owner_dashboard.sql migrations/004_admin_dashboard.sql migrations/005_finance_payments.sql migrations/006_finance_tenant_integrity.sql migrations/007_audit_and_request_integrity.sql migrations/008_password_reset_workflow.sql migrations/009_forced_password_change.sql migrations/010_session_management.sql migrations/011_password_history.sql migrations/012_totp_mfa.sql migrations/013_mfa_recovery_workflow.sql migrations/014_mfa_setup_expiry.sql migrations/015_totp_replay_protection.sql migrations/016_identity_tenant_integrity.sql migrations/017_student_registry.sql migrations/018_finance_student_registry_link.sql migrations/019_finance_fees_and_balances.sql migrations/020_nemahai_admission_semester_exams.sql migrations/021_finance_payer_identity.sql migrations/022_student_portal_accounts.sql migrations/023_academic_records.sql migrations/024_certificate_tracking.sql; do
             echo "Applying $migration"
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
           done

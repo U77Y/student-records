@@ -10,6 +10,7 @@ declare module 'express-session' {
       institutionId: string;
       username: string;
       fullName: string;
+      studentId?: string | null;
       roleCodes: string[];
       departmentIds: string[];
       permissions: string[];

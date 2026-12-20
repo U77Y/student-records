@@ -1,4 +1,5 @@
 import express from 'express';
+import path from 'node:path';
 import session from 'express-session';
 import connectPgSimple from 'connect-pg-simple';
 import helmet from 'helmet';
@@ -9,13 +10,35 @@ import { authRouter } from './routes/auth';
 import { departmentsRouter } from './routes/departments';
 import { usersRouter } from './routes/users';
 import { financeRouter } from './routes/finance';
+import { financeFeesRouter } from './routes/finance-fees';
+import { studentsRouter } from './routes/students';
+import { academicRouter } from './routes/academic';
+import { studentPortalRouter } from './routes/student-portal';
+import { certificatesRouter } from './routes/certificates';
 
 const app = express();
 const PgSession = connectPgSimple(session);
 
 if (isProduction) app.set('trust proxy', 1);
 
-app.use(helmet());
+// The current UI is a single HTML file with inline JS/CSS. Keep it same-origin
+// with the API; this explicit CSP permits those existing inline blocks.
+// Replace unsafe-inline with nonce/hash policies when the UI is modularised.
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:', 'https:'],
+      fontSrc: ["'self'", 'data:', 'https:'],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      frameAncestors: ["'none'"]
+    }
+  }
+}));
 app.use(cors({
   origin: env.APP_ORIGIN,
   credentials: true,
@@ -56,6 +79,13 @@ app.use(session({
   }
 }));
 
+// Serve only the application entry point. Never expose the repository tree.
+app.get('/', (_req, res, next) => {
+  res.sendFile(path.resolve(process.cwd(), '..', 'index.html'), (error) => {
+    if (error) next(error);
+  });
+});
+
 app.get('/api/health', async (_req, res) => {
   try {
     await pool.query('SELECT 1');
@@ -67,7 +97,12 @@ app.get('/api/health', async (_req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api/departments', departmentsRouter);
 app.use('/api/users', usersRouter);
+app.use('/api/finance/fees', financeFeesRouter);
 app.use('/api/finance', financeRouter);
+app.use('/api/students', studentsRouter);
+app.use('/api/academic', academicRouter);
+app.use('/api/student-portal', studentPortalRouter);
+app.use('/api/certificates', certificatesRouter);
 
 app.use((_req, res) => res.status(404).json({ error: 'NOT_FOUND' }));
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

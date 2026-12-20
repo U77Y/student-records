@@ -48,17 +48,28 @@ async function seed() {
     "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'owner', 'Institution Owner') RETURNING id",
     [institution]
   )).rows[0].id;
+  const studentRole = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'student', 'Student') RETURNING id",
+    [institution]
+  )).rows[0].id;
 
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create','mfa.reset.review_staff','mfa.reset.review_admin')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create','mfa.reset.review_staff','mfa.reset.review_admin','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','finance.fees.override','students.portal.manage','student.portal.access','academic.courses.manage','academic.marks.manage','academic.grading.manage','academic.results.read','academic.results.publish','certificates.templates.manage','certificates.requests.create','certificates.requests.read','certificates.clearance.review','certificates.requests.approve','certificates.requests.submit','certificates.external.verify')"
   );
-  assert.equal(grants.rows.length, 15, 'Finance, password reset, account lifecycle, audit, session, provisioning and MFA recovery permissions must exist after migrations');
+  assert.equal(grants.rows.length, 37, 'Finance, Academic Records, Certificate Tracking, Student Portal, password reset, lifecycle, audit, session and MFA permissions must exist after migrations');
   for (const grant of grants.rows) {
-    if (grant.code === 'finance.payments.read' || grant.code === 'finance.payments.create' || grant.code === 'password_reset.request') {
+    if (['finance.payments.read','finance.payments.create','finance.fees.read','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
     }
-    if (['finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request'].includes(grant.code)) {
+    if (['finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','academic.courses.manage','academic.marks.manage','academic.grading.manage','academic.results.read','academic.results.publish','certificates.templates.manage','certificates.requests.create','certificates.requests.read','certificates.clearance.review','certificates.requests.approve','certificates.requests.submit','certificates.external.verify','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
+    }
+    if (['student.portal.access','academic.results.read','certificates.requests.create','certificates.requests.read'].includes(grant.code)) {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [studentRole, grant.id]);
+    }
+    if (grant.code === 'students.portal.manage') {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRole, grant.id]);
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ownerRole, grant.id]);
     }
     if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff','audit.logs.read_staff','sessions.manage_staff','staff.create','mfa.reset.review_staff'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRole, grant.id]);
@@ -106,7 +117,9 @@ async function seed() {
 
   return {
     institution,
+    studentRole,
     finance,
+    ict,
     foreignInstitution,
     foreignFinance,
     foreignUserId,
@@ -162,6 +175,37 @@ async function waitForServer() {
 
 try {
   const fixtures = await seed();
+  await pool.query('INSERT INTO user_departments(user_id,department_id,institution_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
+    [fixtures.hodId,fixtures.ict,fixtures.institution]);
+  const studentId = (await pool.query(
+    `INSERT INTO student_records
+       (institution_id, registration_number, first_name, last_name, created_by, updated_by)
+     VALUES ($1,'NEM-TEST-001','Integration','Student One',$2,$2)
+     RETURNING id`,
+    [fixtures.institution, fixtures.staffId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO student_placements
+       (institution_id, student_id, campus_name, programme_name, cohort_year, created_by)
+     VALUES ($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
+    [fixtures.institution, studentId, fixtures.staffId]
+  );
+  const foreignStudentId = (await pool.query(
+    `INSERT INTO student_records
+       (institution_id, registration_number, first_name, last_name, created_by, updated_by)
+     VALUES ($1,'OTHER-STUDENT-001','Other','Tenant',$2,$2) RETURNING id`,
+    [fixtures.foreignInstitution, fixtures.foreignUserId]
+  )).rows[0].id;
+  await assert.rejects(
+    pool.query(
+      `INSERT INTO finance_payments
+        (institution_id, department_id, student_id, student_reference, student_name, amount, currency, payment_method, payment_date, submitted_by)
+       VALUES ($1,$2,$3,'CROSS-TENANT-STUDENT','Foreign Student',1000,'TZS','cash','2026-12-18',$4)`,
+      [fixtures.institution, fixtures.finance, foreignStudentId, fixtures.staffId]
+    ),
+    (error) => error.code === '23503' && error.constraint === 'finance_payments_student_tenant_fk',
+    'Finance payment must reject a Student Registry record from another institution'
+  );
 
   // Database-level tenant integrity: a Finance payment cannot combine an
   // institution with another institution's department or user.
@@ -391,15 +435,78 @@ try {
     'A user must not reuse a previously used password');
 
   const staffCookie = await login('finance.staff.test');
+  const adminCookie = await login('system.admin.test');
   const hodCookie = await login('finance.hod.test');
   const otherCookie = await login('ict.staff.test');
+  const registryLookup = await request('/api/finance/students?q=NEM-TEST-001', { cookie: staffCookie });
+  assert.equal(registryLookup.response.status, 200);
+  assert.equal(registryLookup.data.students[0].id, studentId, 'Finance student lookup must return the authoritative Registry record');
+  assert.equal(registryLookup.data.students[0].registrationNumber, 'NEM-TEST-001');
+
+  const tuitionScheduleBlocked = await request('/api/finance/fees/schedules', {
+    method:'POST',cookie:hodCookie,
+    body:{programmeName:'Diploma in Nursing',cohortYear:2026,academicYear:'2026/2027',feeCode:'TUITION',feeName:'Tuition fee',amount:1800000}
+  });
+  assert.equal(tuitionScheduleBlocked.response.status,409,'Tuition and school fees must be assessed only through the 50-30-20 programme plan');
+  const staffFeeScheduleDenied = await request('/api/finance/fees/schedules', {
+    method: 'POST', cookie: staffCookie,
+    body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
+      feeCode: 'REGISTRATION', feeName: 'Registration fee', amount: 1800000 }
+  });
+  assert.equal(staffFeeScheduleDenied.response.status, 403, 'Finance staff may read fee data but cannot configure fee schedules');
+  const duplicateTuitionScheduleRejected = await request('/api/finance/fees/schedules', {
+    method: 'POST', cookie: hodCookie,
+    body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
+      feeCode: 'TUITION', feeName: 'Tuition fee', amount: 1800000 }
+  });
+  assert.equal(duplicateTuitionScheduleRejected.response.status, 409,
+    'Tuition must be defined once in the 50/30/20 programme fee plan, not duplicated as an ancillary fee schedule');
+  const duplicateSchoolFeeRejected = await request('/api/finance/fees/schedules', {
+    method: 'POST', cookie: hodCookie,
+    body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
+      feeCode: 'SCHOOL_FEE', feeName: 'School fee', amount: 100000 }
+  });
+  assert.equal(duplicateSchoolFeeRejected.response.status, 409,
+    'Mandatory school fees must use the semester fee plan rather than a separate duplicate schedule');
+  const createdFeeSchedule = await request('/api/finance/fees/schedules', {
+    method: 'POST', cookie: hodCookie,
+    body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
+      feeCode: 'REGISTRATION', feeName: 'Registration fee', amount: 1800000, dueDate: '2027-01-31' }
+  });
+  assert.equal(createdFeeSchedule.response.status, 201, `HOD fee schedule creation failed: ${JSON.stringify(createdFeeSchedule.data)}`);
+  const feeScheduleId = createdFeeSchedule.data.schedule.id;
+  const duplicateFeeSchedule = await request('/api/finance/fees/schedules', {
+    method: 'POST', cookie: hodCookie,
+    body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
+      feeCode: 'REGISTRATION', feeName: 'Registration fee', amount: 1800000 }
+  });
+  assert.equal(duplicateFeeSchedule.response.status, 409, 'Duplicate fee schedule identity must be rejected');
+  const feeAssessment = await request('/api/finance/fees/assessments', {
+    method: 'POST', cookie: hodCookie, body: { studentId, feeScheduleId }
+  });
+  assert.equal(feeAssessment.response.status, 201, `Fee assessment failed: ${JSON.stringify(feeAssessment.data)}`);
+  const duplicateAssessment = await request('/api/finance/fees/assessments', {
+    method: 'POST', cookie: hodCookie, body: { studentId, feeScheduleId }
+  });
+  assert.equal(duplicateAssessment.response.status, 409, 'A fee schedule must not be assessed twice to the same student');
+  const initialFeeBalance = await request('/api/finance/fees/balances?q=NEM-TEST-001', { cookie: staffCookie });
+  assert.equal(initialFeeBalance.response.status, 200);
+  assert.equal(initialFeeBalance.data.balances[0].assessedAmount, '1800000.00');
+  assert.equal(initialFeeBalance.data.balances[0].verifiedPaidAmount, '0.00',
+    'Pending and unreviewed payments must not reduce a student fee balance');
+
+  const missingRegistryStudent = await request('/api/finance/payments', {
+    method: 'POST', cookie: staffCookie,
+    body: { studentId: '00000000-0000-4000-8000-000000000001', payerName: 'Test payer', amount: 1000, paymentMethod: 'cash', paymentDate: '2026-12-18' }
+  });
+  assert.equal(missingRegistryStudent.response.status, 404, 'Finance must reject a student ID not present in the institution Registry');
 
   const submitted = await request('/api/finance/payments', {
     method: 'POST',
     cookie: staffCookie,
     body: {
-      studentReference: 'NEM-TEST-001',
-      studentName: 'Integration Student One',
+      studentId,
+      payerName: 'Integration Test Payer',
       amount: 250000,
       paymentMethod: 'bank',
       paymentReference: 'BANK-TEST-REF-001',
@@ -410,13 +517,14 @@ try {
   assert.equal(submitted.response.status, 201, `Payment submission failed: ${JSON.stringify(submitted.data)}`);
   const paymentId = submitted.data.payment.id;
   assert.equal(submitted.data.payment.status, 'pending');
+  assert.equal(submitted.data.payment.payer_name, 'Integration Test Payer', 'Actual payer identity must be retained separately from the staff submitter');
 
   const invalidPrecision = await request('/api/finance/payments', {
     method: 'POST',
     cookie: staffCookie,
     body: {
-      studentReference: 'NEM-TEST-INVALID-PRECISION',
-      studentName: 'Invalid Precision Student',
+      studentId,
+      payerName: 'Integration Test Payer',
       amount: 125.678,
       paymentMethod: 'cash',
       paymentDate: '2026-12-18'
@@ -428,8 +536,8 @@ try {
     method: 'POST',
     cookie: staffCookie,
     body: {
-      studentReference: 'NEM-TEST-002',
-      studentName: 'Integration Student Two',
+      studentId,
+      payerName: 'Integration Test Payer',
       amount: 100000,
       paymentMethod: 'bank',
       paymentReference: 'BANK-TEST-REF-001',
@@ -470,17 +578,513 @@ try {
   });
   assert.equal(verified.response.status, 200, `HOD verification failed: ${JSON.stringify(verified.data)}`);
   assert.equal(verified.data.status, 'verified');
+  const balanceAfterVerification = await request('/api/finance/fees/balances?q=NEM-TEST-001', { cookie: hodCookie });
+  assert.equal(balanceAfterVerification.response.status, 200);
+  assert.equal(balanceAfterVerification.data.balances[0].verifiedPaidAmount, '250000.00',
+    'Only verified linked Finance payments must count toward fees');
+  assert.equal(balanceAfterVerification.data.balances[0].balance, '1550000.00');
+  const creditAdjustment = await request('/api/finance/fees/adjustments', {
+    method: 'POST', cookie: hodCookie,
+    body: { studentId, adjustmentType: 'credit', amount: 50000, reason: 'Approved scholarship credit' }
+  });
+  assert.equal(creditAdjustment.response.status, 201);
+  const debitAdjustment = await request('/api/finance/fees/adjustments', {
+    method: 'POST', cookie: hodCookie,
+    body: { studentId, adjustmentType: 'debit', amount: 10000, reason: 'Approved additional fee' }
+  });
+  assert.equal(debitAdjustment.response.status, 201);
+  const adjustedBalance = await request('/api/finance/fees/balances?q=NEM-TEST-001', { cookie: hodCookie });
+  assert.equal(adjustedBalance.data.balances[0].creditAdjustments, '50000.00');
+  assert.equal(adjustedBalance.data.balances[0].debitAdjustments, '10000.00');
+  assert.equal(adjustedBalance.data.balances[0].balance, '1510000.00',
+    'Fee balance must include audited debit/credit adjustments');
+  const feeLedgerAudit = await pool.query(
+    `SELECT action,entity_id FROM audit_logs
+     WHERE institution_id=$1 AND entity_id = ANY($2::text[])`,
+    [fixtures.institution,[createdFeeSchedule.data.schedule.id,feeAssessment.data.assessment.id,
+      creditAdjustment.data.adjustment.id,debitAdjustment.data.adjustment.id]]
+  );
+  assert.deepEqual(new Set(feeLedgerAudit.rows.map(row=>row.action)),new Set([
+    'finance.fee_schedule.created','finance.fee_assessment.created',
+    'finance.fee_adjustment.created'
+  ]),'Fee schedules, assessments and adjustments must each leave an audit event');
+
+  // Semester fee policy: 50/30/20 tuition, school fee at each semester start,
+  // cumulative arrears, finance exceptions and exam-slip print gating.
+  const semesterStudentId = (await pool.query(
+    `INSERT INTO student_records
+       (institution_id,registration_number,first_name,last_name,created_by,updated_by)
+     VALUES($1,'NEM-SEM-001','Semester','Student',$2,$2) RETURNING id`,
+    [fixtures.institution,fixtures.staffId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO student_placements(institution_id,student_id,campus_name,programme_name,cohort_year,created_by)
+     VALUES($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
+    [fixtures.institution,semesterStudentId,fixtures.staffId]
+  );
+  const plan = await request('/api/finance/fees/programme-plans',{
+    method:'POST',cookie:hodCookie,
+    body:{programmeName:'Diploma in Nursing',cohortYear:2026,academicYear:'2026/2027',
+      totalTuition:1000000,schoolFeePerSemester:100000}
+  });
+  assert.equal(plan.response.status,201,`Programme fee plan creation failed: ${JSON.stringify(plan.data)}`);
+  const skippedSemesterStudentId = (await pool.query(
+    `INSERT INTO student_records(institution_id,registration_number,first_name,last_name,created_by,updated_by)
+     VALUES($1,'NEM-SKIP-001','Skipped','Semester',$2,$2) RETURNING id`,
+    [fixtures.institution,fixtures.staffId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO student_placements(institution_id,student_id,campus_name,programme_name,cohort_year,created_by)
+     VALUES($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
+    [fixtures.institution,skippedSemesterStudentId,fixtures.staffId]
+  );
+  const skippedSemester = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:skippedSemesterStudentId,academicYear:'2026/2027',semesterNumber:2,yearOfStudy:1}
+  });
+  assert.equal(skippedSemester.response.status,409,
+    'Students cannot skip Semester 1 and avoid its 50% tuition installment by entering directly in Semester 2');
+  const enrollment1 = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1,yearOfStudy:1,dueDate:'2027-01-15'}
+  });
+  assert.equal(enrollment1.response.status,201,`Semester 1 enrollment failed: ${JSON.stringify(enrollment1.data)}`);
+  assert.equal(enrollment1.data.feeAccount.tuition_due,'500000.00','Semester 1 tuition must be 50%');
+  assert.equal(enrollment1.data.feeAccount.school_fee_due,'100000.00','School fee is due each semester');
+  assert.equal(enrollment1.data.feeAccount.total_due,'600000.00');
+  const initialEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(initialEligibility.response.status,200);
+  assert.equal(initialEligibility.data.eligibility.requiredPaymentLimit,'600000.00');
+  assert.equal(initialEligibility.data.eligibility.eligibleToIssueExamNumber,false);
+  const blockedExam = await request('/api/academic/exam-numbers',{
+    method:'POST',cookie:hodCookie,body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1}
+  });
+  assert.equal(blockedExam.response.status,402);
+  assert.equal(blockedExam.data.error,'SCHOOL_FEE_PAYMENT_REQUIRED');
+  const schoolPayment = await request('/api/finance/payments',{
+    method:'POST',cookie:staffCookie,
+    body:{studentId:semesterStudentId,payerName:'Parent One',amount:100000,paymentMethod:'cash',paymentDate:'2026-12-20'}
+  });
+  assert.equal(schoolPayment.response.status,201);
+  const schoolVerified = await request('/api/finance/payments/'+schoolPayment.data.payment.id+'/review',{
+    method:'POST',cookie:hodCookie,body:{decision:'verified',reviewNote:'School fee received'}
+  });
+  assert.equal(schoolVerified.response.status,200);
+  const partialEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(partialEligibility.data.eligibility.schoolFeeSatisfied,true);
+  assert.equal(partialEligibility.data.eligibility.paidInFull,false);
+  const blockedForTuition = await request('/api/academic/exam-numbers',{
+    method:'POST',cookie:hodCookie,body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1}
+  });
+  assert.equal(blockedForTuition.response.status,402);
+  assert.equal(blockedForTuition.data.error,'FINANCE_CLEARANCE_REQUIRED');
+  const tuitionPayment = await request('/api/finance/payments',{
+    method:'POST',cookie:staffCookie,
+    body:{studentId:semesterStudentId,payerName:'Parent One',amount:500000,paymentMethod:'cash',paymentDate:'2026-12-20'}
+  });
+  assert.equal(tuitionPayment.response.status,201);
+  const tuitionVerified = await request('/api/finance/payments/'+tuitionPayment.data.payment.id+'/review',{
+    method:'POST',cookie:hodCookie,body:{decision:'verified',reviewNote:'Semester 1 tuition received'}
+  });
+  assert.equal(tuitionVerified.response.status,200);
+  const clearedEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(clearedEligibility.data.eligibility.eligibleToIssueExamNumber,true);
+  assert.equal(clearedEligibility.data.eligibility.eligibleToSitExam,false,'Financial clearance alone is not enough to sit an exam before an Exam Number is issued');
+  const examNumber = await request('/api/academic/exam-numbers',{
+    method:'POST',cookie:hodCookie,body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1}
+  });
+  assert.equal(examNumber.response.status,201,`Exam number issuance failed: ${JSON.stringify(examNumber.data)}`);
+  const issuedExamEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(issuedExamEligibility.data.eligibility.eligibleToSitExam,true,
+    'Student may sit only after an Exam Number has been issued and financial eligibility is met');
+  const portalAccount = await request('/api/students/'+semesterStudentId+'/portal-account',{
+    method:'POST',cookie:adminCookie,body:{}
+  });
+  assert.equal(portalAccount.response.status,201,`Student portal provisioning failed: ${JSON.stringify(portalAccount.data)}`);
+  const studentCookie = await login(portalAccount.data.account.username,portalAccount.data.temporaryPassword);
+  const forcedStudentRead = await request('/api/student-portal/me',{cookie:studentCookie});
+  assert.equal(forcedStudentRead.response.status,403);
+  const changedStudentPassword = await request('/api/auth/change-password',{
+    method:'POST',cookie:studentCookie,
+    body:{currentPassword:portalAccount.data.temporaryPassword,newPassword:'Student-Portal-Changed-2026!'}
+  });
+  assert.equal(changedStudentPassword.response.status,200);
+  const studentPortalMe = await request('/api/student-portal/me',{cookie:studentCookie});
+  assert.equal(studentPortalMe.response.status,200);
+  assert.equal(studentPortalMe.data.student.studentId.startsWith('NEM-'),true);
+  const studentPortalSemesters = await request('/api/student-portal/semesters',{cookie:studentCookie});
+  assert.equal(studentPortalSemesters.response.status,200);
+  assert.equal(studentPortalSemesters.data.semesters[0].eligibleToPrintSlip,true);
+  const studentPrintedSlip = await request('/api/student-portal/exam-slips/'+examNumber.data.examNumber.id+'/print',{
+    method:'POST',cookie:studentCookie,body:{}
+  });
+  assert.equal(studentPrintedSlip.response.status,200,`Student self-service printing failed: ${JSON.stringify(studentPrintedSlip.data)}`);
+  assert.equal(studentPrintedSlip.data.slip.printCount,1,'Student self-print must be recorded as the first print event');
+  const studentPrintAudit = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM exam_slip_print_events
+     WHERE institution_id=$1 AND exam_number_id=$2 AND printed_by=$3`,
+    [fixtures.institution,examNumber.data.examNumber.id,portalAccount.data.account.id]
+  );
+  assert.equal(studentPrintAudit.rows[0].count,1,'Student self-print must record the student account and timestamp');
+  const secondPortalAccount = await request('/api/students/'+studentId+'/portal-account',{
+    method:'POST',cookie:adminCookie,body:{}
+  });
+  assert.equal(secondPortalAccount.response.status,201);
+  const secondStudentCookie = await login(
+    secondPortalAccount.data.account.username,secondPortalAccount.data.temporaryPassword
+  );
+  const secondStudentPassword = await request('/api/auth/change-password',{
+    method:'POST',cookie:secondStudentCookie,
+    body:{currentPassword:secondPortalAccount.data.temporaryPassword,newPassword:'Second-Student-Portal-Password-2026!'}
+  });
+  assert.equal(secondStudentPassword.response.status,200);
+  const crossStudentSlip = await request(
+    '/api/student-portal/exam-slips/'+examNumber.data.examNumber.id+'/print',
+    {method:'POST',cookie:secondStudentCookie,body:{}}
+  );
+  assert.equal(crossStudentSlip.response.status,404,
+    'A student portal account must never view or print another student\'s Exam Slip');
+  const printableEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(printableEligibility.data.eligibility.eligibleToPrintSlip,true,'A fully paid student can print only after the Exam Number has been issued');
+  const printedSlip = await request('/api/academic/exam-numbers/'+examNumber.data.examNumber.id+'/print',{
+    method:'POST',cookie:hodCookie,body:{}
+  });
+  assert.equal(printedSlip.response.status,200,`Exam slip printing failed: ${JSON.stringify(printedSlip.data)}`);
+  assert.equal(printedSlip.data.slip.printCount,2,'The subsequent staff print must increment the shared print history');
+  assert.equal(printedSlip.data.slip.studentId.startsWith('NEM-'),true);
+  const printAudit = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM exam_slip_print_events
+     WHERE institution_id=$1 AND exam_number_id=$2 AND printed_by=$3`,
+    [fixtures.institution,examNumber.data.examNumber.id,fixtures.hodId]
+  );
+  assert.equal(printAudit.rows[0].count,1,'Every exam slip print must record the printer and timestamp');
+
+  const enrollment2 = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:2,yearOfStudy:1}
+  });
+  assert.equal(enrollment2.response.status,201);
+  assert.equal(enrollment2.data.feeAccount.tuition_due,'300000.00','Semester 2 tuition must be 30%');
+  assert.equal(enrollment2.data.feeAccount.total_due,'400000.00');
+  const enrollment3 = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:3,yearOfStudy:1}
+  });
+  assert.equal(enrollment3.response.status,201);
+  assert.equal(enrollment3.data.feeAccount.tuition_due,'200000.00','Semester 3/final tuition must be the remaining 20%');
+
+  const nextYearPlan = await request('/api/finance/fees/programme-plans',{
+    method:'POST',cookie:hodCookie,
+    body:{programmeName:'Diploma in Nursing',cohortYear:2026,academicYear:'2027/2028',
+      totalTuition:1000000,schoolFeePerSemester:100000}
+  });
+  assert.equal(nextYearPlan.response.status,201);
+  const yearTwoEnrollment = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,academicYear:'2027/2028',semesterNumber:1,yearOfStudy:2}
+  });
+  assert.equal(yearTwoEnrollment.response.status,201);
+  const yearThreePlan = await request('/api/finance/fees/programme-plans',{
+    method:'POST',cookie:hodCookie,
+    body:{programmeName:'Diploma in Nursing',cohortYear:2026,academicYear:'2028/2029',
+      totalTuition:1000000,schoolFeePerSemester:100000}
+  });
+  assert.equal(yearThreePlan.response.status,201);
+  const yearThreeEnrollment = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,academicYear:'2028/2029',semesterNumber:1,yearOfStudy:3}
+  });
+  assert.equal(yearThreeEnrollment.response.status,201,'A Year 3 student may be registered while historical debt remains visible');
+  const yearThreeEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2028%2F2029&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(yearThreeEligibility.data.eligibility.eligibleToIssueExamNumber,false);
+  assert.ok(Number(yearThreeEligibility.data.eligibility.previousDebt)>0,'Prior semester debts must carry into Year 3');
+
+  // Prove cumulative 50/30/20 charges and carried arrears with exact amounts.
+  const semester2Eligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=2',{cookie:hodCookie});
+  assert.equal(semester2Eligibility.data.eligibility.requiredPaymentLimit,'1000000.00');
+  assert.equal(semester2Eligibility.data.eligibility.amountOutstandingToLimit,'400000.00');
+  assert.equal(semester2Eligibility.data.eligibility.schoolFeeSatisfied,false,
+    'Semester 1 school fee payment must not satisfy the new Semester 2 school fee');
+  const semester3Eligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=3',{cookie:hodCookie});
+  assert.equal(semester3Eligibility.data.eligibility.requiredPaymentLimit,'1300000.00');
+  assert.equal(semester3Eligibility.data.eligibility.previousDebt,'400000.00');
+  assert.equal(yearThreeEligibility.data.eligibility.previousDebt,'1300000.00',
+    'Outstanding Semester 2, Semester 3 and Year 2 charges must be carried forward after applying verified Semester 1 payments');
+  assert.equal(yearThreeEligibility.data.eligibility.requiredPaymentLimit,'2500000.00');
+  assert.equal(yearThreeEligibility.data.eligibility.amountOutstandingToLimit,'1900000.00');
+
+  // Academic Records: course catalogue, offering, course enrollment, weighted marks,
+  // configurable grading scale, immutable publication and student transcript access.
+  const course = await request('/api/academic/courses',{
+    method:'POST',cookie:hodCookie,
+    body:{courseCode:'NUR101',courseName:'Human Anatomy',programmeName:'Diploma in Nursing',
+      yearOfStudy:1,semesterNumber:1,creditUnits:3}
+  });
+  assert.equal(course.response.status,201,JSON.stringify(course.data));
+  const offering = await request('/api/academic/offerings',{
+    method:'POST',cookie:hodCookie,
+    body:{courseId:course.data.course.id,academicYear:'2026/2027',semesterNumber:1,yearOfStudy:1}
+  });
+  assert.equal(offering.response.status,201,JSON.stringify(offering.data));
+  const courseEnrollment = await request('/api/academic/course-enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{semesterEnrollmentId:enrollment1.data.enrollment.id,offeringId:offering.data.offering.id}
+  });
+  assert.equal(courseEnrollment.response.status,201,JSON.stringify(courseEnrollment.data));
+  const ca = await request('/api/academic/offerings/'+offering.data.offering.id+'/assessments',{
+    method:'POST',cookie:hodCookie,
+    body:{componentCode:'CA',componentName:'Continuous Assessment',componentType:'continuous',maxScore:100,weightPercent:40}
+  });
+  assert.equal(ca.response.status,201,JSON.stringify(ca.data));
+  const finalExam = await request('/api/academic/offerings/'+offering.data.offering.id+'/assessments',{
+    method:'POST',cookie:hodCookie,
+    body:{componentCode:'FINAL',componentName:'Final Examination',componentType:'final_exam',maxScore:100,weightPercent:60}
+  });
+  assert.equal(finalExam.response.status,201,JSON.stringify(finalExam.data));
+  const weightOverflow = await request('/api/academic/offerings/'+offering.data.offering.id+'/assessments',{
+    method:'POST',cookie:hodCookie,
+    body:{componentCode:'EXTRA',componentName:'Extra Assessment',componentType:'other',maxScore:100,weightPercent:1}
+  });
+  assert.equal(weightOverflow.response.status,409,'Assessment weights must never exceed 100 percent');
+  const caMark = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:courseEnrollment.data.courseEnrollment.id,componentId:ca.data.assessment.id,score:80,reason:'Initial continuous assessment entry'}
+  });
+  assert.equal(caMark.response.status,200,JSON.stringify(caMark.data));
+  const caCorrection = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:courseEnrollment.data.courseEnrollment.id,componentId:ca.data.assessment.id,score:82,reason:'Corrected mark after script recheck'}
+  });
+  assert.equal(caCorrection.response.status,200);
+  const examMark = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:courseEnrollment.data.courseEnrollment.id,componentId:finalExam.data.assessment.id,score:70,reason:'Final examination mark entered'}
+  });
+  assert.equal(examMark.response.status,200,JSON.stringify(examMark.data));
+  const markEvents = await pool.query(
+    'SELECT COUNT(*)::int AS count FROM academic_mark_events WHERE institution_id=$1 AND mark_id=$2',
+    [fixtures.institution,caMark.data.mark.id]
+  );
+  assert.equal(markEvents.rows[0].count,2,'Initial mark and correction must both remain in append-only history');
+  const gradingBands = [
+    ['F',0,39.99,0,'Fail'],['D',40,49.99,1,'Pass'],['C',50,69.99,2,'Credit'],
+    ['B',70,79.99,3,'Merit'],['A',80,100,4,'Distinction']
+  ];
+  for(const [gradeCode,minScore,maxScore,gradePoint,classification] of gradingBands){
+    const grade = await request('/api/academic/grading-scale',{
+      method:'POST',cookie:hodCookie,
+      body:{gradeCode,minScore,maxScore,gradePoint,classification}
+    });
+    assert.equal(grade.response.status,201,JSON.stringify(grade.data));
+  }
+  const overlappingGrade = await request('/api/academic/grading-scale',{
+    method:'POST',cookie:hodCookie,
+    body:{gradeCode:'A1',minScore:80,maxScore:100,gradePoint:4.5,classification:'Overlap'}
+  });
+  assert.equal(overlappingGrade.response.status,409,'Overlapping grade bands must be rejected');
+  const publishedResults = await request('/api/academic/results/publish',{
+    method:'POST',cookie:hodCookie,body:{semesterEnrollmentId:enrollment1.data.enrollment.id}
+  });
+  assert.equal(publishedResults.response.status,201,JSON.stringify(publishedResults.data));
+  assert.equal(Number(publishedResults.data.results[0].total_score),74.8);
+  assert.equal(publishedResults.data.results[0].grade_code,'B');
+  const blockedMarkCorrection = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:courseEnrollment.data.courseEnrollment.id,componentId:ca.data.assessment.id,score:90,reason:'Attempt to alter published result'}
+  });
+  assert.equal(blockedMarkCorrection.response.status,409,'Published results must not be changed by later mark edits');
+  const transcript = await request('/api/academic/transcripts/'+semesterStudentId,{cookie:hodCookie});
+  assert.equal(transcript.response.status,200);
+  assert.equal(transcript.data.transcript.length,1);
+  assert.equal(transcript.data.transcript[0].grade,'B');
+  const studentTranscript = await request('/api/academic/transcripts/'+semesterStudentId,{cookie:studentCookie});
+  assert.equal(studentTranscript.response.status,200,'Student portal account can view its own published transcript');
+  const crossStudentTranscript = await request('/api/academic/transcripts/'+studentId,{cookie:studentCookie});
+  assert.equal(crossStudentTranscript.response.status,404,'Student must not access another student transcript');
+
+  // Certificate tracking: configured departmental clearance, approval,
+  // NACTVET submission, correction loop, verification and immutable event trail.
+  const financeTemplate = await request('/api/certificates/templates',{
+    method:'POST',cookie:hodCookie,
+    body:{certificateType:'certificate',departmentId:fixtures.finance,clearanceName:'Finance debt clearance',sortOrder:1}
+  });
+  assert.equal(financeTemplate.response.status,201,JSON.stringify(financeTemplate.data));
+  const academicTemplate = await request('/api/certificates/templates',{
+    method:'POST',cookie:hodCookie,
+    body:{certificateType:'certificate',departmentId:fixtures.ict,clearanceName:'Academic records clearance',sortOrder:2}
+  });
+  assert.equal(academicTemplate.response.status,201,JSON.stringify(academicTemplate.data));
+  const certificateRequest = await request('/api/certificates/requests',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:semesterStudentId,certificateType:'certificate',requestReason:'Programme completion certificate processing'}
+  });
+  assert.equal(certificateRequest.response.status,201,JSON.stringify(certificateRequest.data));
+  const certificateDetail = await request('/api/certificates/requests/'+certificateRequest.data.request.id,{cookie:hodCookie});
+  assert.equal(certificateDetail.response.status,200);
+  assert.equal(certificateDetail.data.clearances.length,2,'A request must inherit every configured mandatory office clearance');
+  const prematureApproval = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/approve',{
+    method:'POST',cookie:hodCookie,body:{}
+  });
+  assert.equal(prematureApproval.response.status,409,'Certificate approval must be blocked until all required offices clear the student');
+  const financeClearance = certificateDetail.data.clearances.find(x=>x.department_id===fixtures.finance);
+  const academicClearance = certificateDetail.data.clearances.find(x=>x.department_id===fixtures.ict);
+  const financeCleared = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/clearances/'+financeClearance.id+'/review',{
+    method:'POST',cookie:hodCookie,body:{decision:'cleared',notes:'Finance account reconciled and no outstanding balance'}
+  });
+  assert.equal(financeCleared.response.status,200);
+  assert.equal(financeCleared.data.requestStatus,'clearance_pending');
+  const academicCleared = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/clearances/'+academicClearance.id+'/review',{
+    method:'POST',cookie:hodCookie,body:{decision:'cleared',notes:'Academic completion and results verified'}
+  });
+  assert.equal(academicCleared.response.status,200);
+  assert.equal(academicCleared.data.requestStatus,'cleared');
+  const certificateApproved = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/approve',{
+    method:'POST',cookie:hodCookie,body:{}
+  });
+  assert.equal(certificateApproved.response.status,200);
+  const nactvetSubmitted = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/submit',{
+    method:'POST',cookie:hodCookie,
+    body:{nactvetReference:'NACTVET-TEST-2026-001',notes:'Submission recorded by the college registry'}
+  });
+  assert.equal(nactvetSubmitted.response.status,200);
+  const correctionRequired = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/external-status',{
+    method:'POST',cookie:hodCookie,
+    body:{externalStatus:'correction_required',notes:'NACTVET requested a corrected academic record reference'}
+  });
+  assert.equal(correctionRequired.response.status,200);
+  const resubmitted = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/submit',{
+    method:'POST',cookie:hodCookie,
+    body:{nactvetReference:'NACTVET-TEST-2026-001-R1',notes:'Corrected supporting information resubmitted'}
+  });
+  assert.equal(resubmitted.response.status,200);
+  const externallyVerified = await request('/api/certificates/requests/'+certificateRequest.data.request.id+'/external-status',{
+    method:'POST',cookie:hodCookie,
+    body:{externalStatus:'verified',notes:'Verification confirmed against NACTVET response'}
+  });
+  assert.equal(externallyVerified.response.status,200);
+  assert.equal(externallyVerified.data.status,'verified');
+  const verifiedCertificate = await request('/api/certificates/requests/'+certificateRequest.data.request.id,{cookie:hodCookie});
+  assert.equal(verifiedCertificate.data.request.external_status,'verified');
+  assert.equal(verifiedCertificate.data.request.nactvet_reference,'NACTVET-TEST-2026-001-R1');
+  assert.ok(verifiedCertificate.data.events.length>=8,'Every clearance, approval, submission and external status transition must be retained');
+  const certificateAudit = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM audit_logs
+     WHERE institution_id=$1 AND entity_type='certificate_request' AND entity_id=$2`,
+    [fixtures.institution,certificateRequest.data.request.id]
+  );
+  assert.ok(certificateAudit.rows[0].count>=4,'Certificate request workflow actions must be audited');
+  const studentCertificateRequest = await request('/api/certificates/requests',{
+    method:'POST',cookie:studentCookie,
+    body:{studentId:semesterStudentId,certificateType:'certificate',requestReason:'Student self-service request'}
+  });
+  assert.equal(studentCertificateRequest.response.status,201);
+  const crossStudentCertificateRequest = await request('/api/certificates/requests',{
+    method:'POST',cookie:studentCookie,
+    body:{studentId,certificateType:'certificate',requestReason:'Attempt to request another student document'}
+  });
+  assert.equal(crossStudentCertificateRequest.response.status,403);
+  const otherCertificateRequest = await request('/api/certificates/requests',{method:'POST',cookie:hodCookie,
+    body:{studentId,certificateType:'certificate',requestReason:'Another student certificate request'}});
+  assert.equal(otherCertificateRequest.response.status,201);
+  const hiddenCertificateRequest = await request('/api/certificates/requests/'+otherCertificateRequest.data.request.id,{cookie:studentCookie});
+  assert.equal(hiddenCertificateRequest.response.status,404,'Student must not access another student certificate request');
+
+  // Finance may override exam-number issuance/eligibility for a recorded reason,
+  // but the mandatory school fee and full-payment slip-print limit remain enforced.
+  const exceptionStudentId = (await pool.query(
+    `INSERT INTO student_records(institution_id,registration_number,first_name,last_name,created_by,updated_by)
+     VALUES($1,'NEM-EXC-001','Exception','Student',$2,$2) RETURNING id`,
+    [fixtures.institution,fixtures.staffId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO student_placements(institution_id,student_id,campus_name,programme_name,cohort_year,created_by)
+     VALUES($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
+    [fixtures.institution,exceptionStudentId,fixtures.staffId]
+  );
+  const exceptionEnrollment = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1,yearOfStudy:1}
+  });
+  assert.equal(exceptionEnrollment.response.status,201);
+  const exceptionSchoolPayment = await request('/api/finance/payments',{
+    method:'POST',cookie:staffCookie,
+    body:{studentId:exceptionStudentId,payerName:'Sponsor Two',amount:100000,paymentMethod:'cash',paymentDate:'2026-12-20'}
+  });
+  assert.equal(exceptionSchoolPayment.response.status,201);
+  const exceptionSchoolVerified = await request('/api/finance/payments/'+exceptionSchoolPayment.data.payment.id+'/review',{
+    method:'POST',cookie:hodCookie,body:{decision:'verified',reviewNote:'Mandatory school fee received'}
+  });
+  assert.equal(exceptionSchoolVerified.response.status,200);
+  const exceptionCourse = await request('/api/academic/courses',{
+    method:'POST',cookie:hodCookie,
+    body:{courseCode:'NUR102',courseName:'Clinical Skills',programmeName:'Diploma in Nursing',
+      yearOfStudy:1,semesterNumber:1,creditUnits:4}
+  });
+  assert.equal(exceptionCourse.response.status,201);
+  const exceptionOffering = await request('/api/academic/offerings',{
+    method:'POST',cookie:hodCookie,
+    body:{courseId:exceptionCourse.data.course.id,academicYear:'2026/2027',semesterNumber:1,yearOfStudy:1}
+  });
+  assert.equal(exceptionOffering.response.status,201);
+  const exceptionCourseEnrollment = await request('/api/academic/course-enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{semesterEnrollmentId:exceptionEnrollment.data.enrollment.id,offeringId:exceptionOffering.data.offering.id}
+  });
+  assert.equal(exceptionCourseEnrollment.response.status,201);
+  const exceptionFinalExam = await request('/api/academic/offerings/'+exceptionOffering.data.offering.id+'/assessments',{
+    method:'POST',cookie:hodCookie,
+    body:{componentCode:'FINAL',componentName:'Final Examination',componentType:'final_exam',maxScore:100,weightPercent:100}
+  });
+  assert.equal(exceptionFinalExam.response.status,201);
+  const numberOverride = await request('/api/finance/fees/overrides',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1,
+      overrideScope:'exam_number',reason:'Approved exceptional exam registration case'}
+  });
+  assert.equal(numberOverride.response.status,201);
+  const overrideExamNumber = await request('/api/academic/exam-numbers',{
+    method:'POST',cookie:hodCookie,body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1}
+  });
+  assert.equal(overrideExamNumber.response.status,201,'Finance HOD exception should permit exam number after mandatory school fee is paid');
+  const examMarkWithoutOverride = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:exceptionCourseEnrollment.data.courseEnrollment.id,
+      componentId:exceptionFinalExam.data.assessment.id,score:60,reason:'Attempt before finance exam eligibility approval'}
+  });
+  assert.equal(examMarkWithoutOverride.response.status,402,
+    'Final examination marks must be blocked until full financial clearance or Finance exam-eligibility override');
+  const blockedPrint = await request('/api/academic/exam-numbers/'+overrideExamNumber.data.examNumber.id+'/print',{
+    method:'POST',cookie:hodCookie,body:{}
+  });
+  assert.equal(blockedPrint.response.status,402,'Exam slip must not print below the full semester limit even after exam-number override');
+  const eligibilityOverride = await request('/api/finance/fees/overrides',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1,
+      overrideScope:'exam_eligibility',reason:'Approved exceptional exam sitting permission'}
+  });
+  assert.equal(eligibilityOverride.response.status,201);
+  const exceptionEligibility = await request('/api/academic/eligibility?studentId='+exceptionStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(exceptionEligibility.data.eligibility.eligibleToSitExam,true);
+  assert.equal(exceptionEligibility.data.eligibility.eligibleToPrintSlip,false);
+  const examMarkWithOverride = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:exceptionCourseEnrollment.data.courseEnrollment.id,
+      componentId:exceptionFinalExam.data.assessment.id,score:60,reason:'Finance exam eligibility exception approved'}
+  });
+  assert.equal(examMarkWithOverride.response.status,200,
+    'Finance exam-eligibility override must allow examination mark entry without removing the mandatory school-fee rule');
 
   const history = await request(`/api/finance/payments/${paymentId}/events`, { cookie: hodCookie });
   assert.equal(history.response.status, 200);
   assert.deepEqual(history.data.events.map((event) => event.event_type), ['submitted', 'verified']);
+  assert.equal(history.data.events[0].details.payerName, 'Integration Test Payer', 'Payment event audit must retain the actual payer name');
 
   const ownSubmission = await request('/api/finance/payments', {
     method: 'POST',
     cookie: hodCookie,
     body: {
-      studentReference: 'NEM-TEST-HOD-001',
-      studentName: 'HOD Own Submission',
+      studentId,
+      payerName: 'Integration Test Payer',
       amount: 50000,
       paymentMethod: 'cash',
       paymentDate: '2026-12-18'
@@ -498,8 +1102,8 @@ try {
     method: 'POST',
     cookie: staffCookie,
     body: {
-      studentReference: 'NEM-TEST-PAGE-002',
-      studentName: 'Pagination Test Student',
+      studentId,
+      payerName: 'Integration Test Payer',
       amount: 75000,
       paymentMethod: 'cash',
       paymentDate: '2026-12-18'
@@ -518,10 +1122,11 @@ try {
   assert.equal(secondPage.data.payments.length, 1, 'Second page should return the remaining pending record');
   assert.equal(secondPage.data.hasMore, false, 'Last page should indicate there are no more matching records');
 
-  const searched = await request('/api/finance/payments?q=NEM-TEST-HOD-001', { cookie: hodCookie });
+  const searched = await request('/api/finance/payments?q=NEM-TEST-001', { cookie: hodCookie });
   assert.equal(searched.response.status, 200);
-  assert.equal(searched.data.total, 1, 'Server-side search should find a matching student reference');
-  assert.equal(searched.data.payments[0].student_reference, 'NEM-TEST-HOD-001');
+  assert.equal(searched.data.total, 3, 'Server-side search should find every payment linked to the same Registry registration number');
+  assert.ok(searched.data.payments.every(payment => payment.student_reference === 'NEM-TEST-001' && payment.student_id === studentId),
+    'Finance search results must retain the authoritative Registry student ID and registration snapshot');
 
   const foreignSearch = await request('/api/finance/payments?q=OTHER-COLLEGE-REF', { cookie: hodCookie });
   assert.equal(foreignSearch.response.status, 200);
@@ -534,8 +1139,8 @@ try {
     method: 'POST',
     cookie: staffCookie,
     body: {
-      studentReference: 'NEM-TEST-003',
-      studentName: 'Integration Student Three',
+      studentId,
+      payerName: 'Integration Test Payer',
       amount: 75000,
       paymentMethod: 'mobile_money',
       paymentReference: 'MOBILE-TEST-REF-003',
@@ -561,17 +1166,17 @@ try {
   const revenueSummary = await request('/api/finance/summary', { cookie: hodCookie });
   assert.equal(revenueSummary.response.status, 200);
   assert.equal(revenueSummary.data.currency, 'TZS');
-  assert.equal(revenueSummary.data.totals.recordCount, 4, 'Summary should count only this institution\'s four payments');
-  assert.equal(Number(revenueSummary.data.totals.verifiedAmount), 250000, 'Only verified payments count as revenue');
+  assert.equal(revenueSummary.data.totals.recordCount, 7, 'Summary should count all seven institution payments');
+  assert.equal(Number(revenueSummary.data.totals.verifiedAmount), 950000, 'Only verified payments count as revenue');
   assert.equal(Number(revenueSummary.data.totals.pendingAmount), 125000, 'Pending value must remain separate from revenue');
   assert.equal(Number(revenueSummary.data.totals.rejectedAmount), 75000, 'Rejected value must remain separate from revenue');
-  assert.equal(revenueSummary.data.totals.verifiedCount, 1);
+  assert.equal(revenueSummary.data.totals.verifiedCount, 4);
   assert.equal(revenueSummary.data.monthly.length, 1, 'Monthly aggregation should return one month for December-only fixtures');
   assert.equal(revenueSummary.data.monthly[0].month, '2026-12');
-  assert.equal(Number(revenueSummary.data.monthly[0].verifiedAmount), 250000, 'Monthly verified revenue must exclude pending and rejected payments');
+  assert.equal(Number(revenueSummary.data.monthly[0].verifiedAmount), 950000, 'Monthly verified revenue must exclude pending and rejected payments');
   assert.equal(Number(revenueSummary.data.monthly[0].pendingAmount), 125000);
   assert.equal(Number(revenueSummary.data.monthly[0].rejectedAmount), 75000);
-  assert.equal(Number(revenueSummary.data.monthly[0].totalSubmittedAmount), 450000);
+  assert.equal(Number(revenueSummary.data.monthly[0].totalSubmittedAmount), 1150000);
   const bankSummary = await request('/api/finance/summary?method=bank&dateFrom=2026-12-18&dateTo=2026-12-18', { cookie: hodCookie });
   assert.equal(bankSummary.response.status, 200);
   assert.equal(bankSummary.data.totals.recordCount, 1, 'Method and date filters should apply to the summary');
@@ -586,10 +1191,10 @@ try {
     "SELECT action FROM audit_logs WHERE institution_id = $1 AND entity_type = 'finance_payment' ORDER BY created_at",
     [fixtures.institution]
   );
-  assert.equal(audit.rows.length, 6, 'Every submission, verification and rejection action should be audited');
+  assert.equal(audit.rows.length, 12, 'Every submission, verification and rejection action should be audited');
   assert.deepEqual(
     audit.rows.map((row) => row.action).sort(),
-    ['finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.verified', 'finance.payment.rejected'].sort()
+    ['finance.payment.submitted','finance.payment.submitted','finance.payment.submitted','finance.payment.submitted','finance.payment.submitted','finance.payment.submitted','finance.payment.submitted','finance.payment.verified','finance.payment.verified','finance.payment.verified','finance.payment.verified','finance.payment.rejected'].sort()
   );
 
   await pool.query(
@@ -603,7 +1208,7 @@ try {
   assert.deepEqual(multiMonthSummary.data.monthly.map((row) => row.month), ['2026-11', '2026-12'], 'Monthly rows must be ordered chronologically');
   assert.equal(Number(multiMonthSummary.data.monthly[0].pendingAmount), 90000, 'November pending payment must not be counted as verified revenue');
   assert.equal(Number(multiMonthSummary.data.monthly[0].verifiedAmount), 0);
-  assert.equal(Number(multiMonthSummary.data.monthly[1].verifiedAmount), 250000, 'December verified revenue must remain separate');
+  assert.equal(Number(multiMonthSummary.data.monthly[1].verifiedAmount), 950000, 'December verified revenue must remain separate');
 
   await pool.query(
     `INSERT INTO finance_payments
@@ -624,7 +1229,6 @@ try {
     method: 'POST', cookie: staffCookie, body: { reason: 'I can no longer access my account' }
   });
   assert.equal(staffReset.response.status, 201);
-  const adminCookie = await login('system.admin.test');
   const ownerCookie = await login('institution.owner.test');
   const adminQueue = await request('/api/users/password-reset-requests', { cookie: adminCookie });
   assert.equal(adminQueue.response.status, 200);
@@ -1102,7 +1706,7 @@ try {
   assert.equal(ownerAfterMfaDisable.response.status, 200, 'MFA disable must restore password-only login');
 
   console.log('Finance API integration tests: PASS');
-  console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
+  console.log('Covered: authentication, Registry-backed Finance student lookup and payment linking, invalid/cross-tenant student rejection, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
 } finally {
   if (server && server.exitCode === null) {
     server.kill('SIGTERM');

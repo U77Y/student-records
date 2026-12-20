@@ -25,7 +25,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
     // rather than leaving an old session authorized for up to eight hours.
     const result = await pool.query(
       `SELECT u.id, u.institution_id, u.username, u.full_name,
-              u.status, u.is_active, u.must_change_password,
+              u.status, u.is_active, u.must_change_password, u.student_id,
               COALESCE(array_agg(DISTINCT r.code) FILTER (WHERE r.code IS NOT NULL), '{}') AS role_codes,
               COALESCE(array_agg(DISTINCT d.id) FILTER (WHERE d.id IS NOT NULL), '{}') AS department_ids,
               COALESCE(array_agg(DISTINCT p.code) FILTER (WHERE p.code IS NOT NULL), '{}') AS permissions
@@ -52,6 +52,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       institutionId: account.institution_id,
       username: account.username,
       fullName: account.full_name,
+      studentId: account.student_id ?? null,
       roleCodes: account.role_codes,
       departmentIds: account.department_ids,
       permissions: account.permissions,

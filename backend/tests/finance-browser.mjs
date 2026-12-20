@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,13 +17,10 @@ if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const apiPort = Number(process.env.TEST_API_PORT || 4173);
-const webPort = Number(process.env.TEST_WEB_PORT || 5500);
 const apiOrigin = `http://127.0.0.1:${apiPort}`;
-const webOrigin = `http://127.0.0.1:${webPort}`;
 const password = 'Browser-Test-Only-2026!';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let apiProcess;
-let webServer;
 let browser;
 
 async function seedUsers() {
@@ -47,13 +43,23 @@ async function seedUsers() {
     "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'admin', 'System Administrator') RETURNING id",
     [institutionId]
   )).rows[0].id;
+  const studentRoleId = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'student', 'Student') RETURNING id",
+    [institutionId]
+  )).rows[0].id;
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','mfa.reset.review_staff')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','mfa.reset.review_staff','students.portal.manage','student.portal.access','students.read','academic.courses.manage','academic.marks.manage','academic.grading.manage','academic.results.read','academic.results.publish','certificates.templates.manage','certificates.requests.create','certificates.requests.read','certificates.clearance.review','certificates.requests.approve','certificates.requests.submit','certificates.external.verify')"
   );
-  assert.equal(grants.rows.length, 4, 'Finance and MFA recovery permissions must exist after migrations');
+  assert.equal(grants.rows.length, 27, 'Finance, Academic Records, Certificate Tracking, Student Registry, Student Portal and MFA permissions must exist after migrations');
   for (const grant of grants.rows) {
-    if (grant.code.startsWith('finance.')) {
+    if (['student.portal.access','academic.results.read','certificates.requests.create','certificates.requests.read'].includes(grant.code)) {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [studentRoleId, grant.id]);
+    } else if (grant.code === 'students.portal.manage') {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRoleId, grant.id]);
+    } else if (['finance.payments.read','finance.payments.create','finance.fees.read'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRoleId, grant.id]);
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
+    } else if (['finance.payments.review','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','academic.courses.manage','academic.marks.manage','academic.grading.manage','academic.results.read','academic.results.publish','certificates.templates.manage','certificates.requests.create','certificates.requests.read','certificates.clearance.review','certificates.requests.approve','certificates.requests.submit','certificates.external.verify'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
     } else {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRoleId, grant.id]);
@@ -67,11 +73,26 @@ async function seedUsers() {
     )).rows[0].id;
     await pool.query('INSERT INTO user_roles (user_id, role_id, institution_id) VALUES ($1,$2,$3)', [userId, roleId, institutionId]);
     await pool.query('INSERT INTO user_departments (user_id, department_id, institution_id) VALUES ($1,$2,$3)', [userId, departmentId, institutionId]);
+    return userId;
   }
-  await makeUser('finance.browser.staff', staffRoleId);
+  const staffId = await makeUser('finance.browser.staff', staffRoleId);
   await makeUser('finance.browser.hod', hodRoleId);
   await makeUser('finance.browser.newhire', staffRoleId, true);
-  await makeUser('system.admin.browser', adminRoleId);
+  const adminId = await makeUser('system.admin.browser', adminRoleId);
+  const studentId = (await pool.query(
+    `INSERT INTO student_records
+       (institution_id, registration_number, first_name, last_name, created_by, updated_by)
+     VALUES ($1,'BROWSER-STUDENT-001','Browser','Test Student',$2,$2)
+     RETURNING id`,
+    [institutionId, staffId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO student_placements
+       (institution_id, student_id, campus_name, programme_name, cohort_year, created_by)
+     VALUES ($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
+    [institutionId, studentId, staffId]
+  );
+  return { studentId, adminId };
 }
 
 async function waitFor(url) {
@@ -86,41 +107,32 @@ async function waitFor(url) {
 }
 
 try {
-  await seedUsers();
+  const { studentId, adminId } = await seedUsers();
   apiProcess = spawn(process.execPath, ['dist/src/server.js'], {
     cwd: path.join(repoRoot, 'backend'),
     env: {
       ...process.env,
       NODE_ENV: 'test',
       PORT: String(apiPort),
-      APP_ORIGIN: webOrigin,
+      APP_ORIGIN: apiOrigin,
       SESSION_SECRET: 'browser-test-session-secret-at-least-32-characters',
       MFA_ENCRYPTION_KEY: mfaEncryptionKey
     },
     stdio: 'inherit'
   });
 
-  const html = await readFile(path.join(repoRoot, 'index.html'));
-  webServer = createServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-    res.end(html);
-  });
-  await new Promise((resolve, reject) => {
-    webServer.once('error', reject);
-    webServer.listen(webPort, '127.0.0.1', resolve);
-  });
   await waitFor(`${apiOrigin}/api/health`);
+  const uiResponse = await fetch(apiOrigin);
+  assert.equal(uiResponse.status, 200, 'The API server must also serve the frontend entry point');
+  assert.match(uiResponse.headers.get('content-type') || '', /text\/html/i);
+  const uiHtml = await uiResponse.text();
+  assert.match(uiHtml, /const API_BASE='\/api'/, 'The frontend must use the same-origin API path');
+  assert.match(uiResponse.headers.get('content-security-policy') || '', /script-src/);
 
   browser = await chromium.launch({ headless: true });
   const staffContext = await browser.newContext({ acceptDownloads: true });
   const staffPage = await staffContext.newPage();
-  await staffPage.route('**/api/**', async route => {
-    const request = route.request();
-    const target = apiOrigin + new URL(request.url()).pathname + new URL(request.url()).search;
-    const response = await route.fetch({ url: target });
-    await route.fulfill({ response });
-  });
-  await staffPage.goto(webOrigin);
+  await staffPage.goto(apiOrigin);
   await staffPage.locator('#loginUsername').fill('finance.browser.staff');
   await staffPage.locator('#loginPassword').fill(password);
   await staffPage.locator('#enterBtn').click();
@@ -129,8 +141,8 @@ try {
   await staffPage.locator('#financeResultCount').waitFor();
 
   await staffPage.locator('[data-action="finance-add-payment"]').click();
-  await staffPage.locator('input[name="studentReference"]').fill('BROWSER-STUDENT-001');
-  await staffPage.locator('input[name="studentName"]').fill('Browser Test Student');
+  await staffPage.locator('#financeStudentSelect').selectOption(studentId);
+  await staffPage.locator('input[name="payerName"]').fill('Browser Test Payer');
   await staffPage.locator('input[name="amount"]').fill('125000');
   await staffPage.locator('select[name="paymentMethod"]').selectOption('bank');
   await staffPage.locator('input[name="paymentReference"]').fill('BROWSER-REF-001');
@@ -153,17 +165,17 @@ try {
     return { status: response.status, body: await response.json() };
   }, staffPaymentId);
   assert.equal(staffReviewAttempt.status, 403, 'Finance staff must not verify payments');
-  assert.equal(staffReviewAttempt.body.error, 'FINANCE_HOD_REQUIRED');
+  assert.equal(staffReviewAttempt.body.error, 'INSUFFICIENT_PERMISSION');
 
-  const bulkSeed = await staffPage.evaluate(async () => {
+  const bulkSeed = await staffPage.evaluate(async studentId => {
     const statuses = [];
     for (let index = 0; index < 51; index++) {
       const response = await fetch('/api/finance/payments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          studentReference: 'BROWSER-BULK-' + String(index + 1).padStart(3, '0'),
-          studentName: 'Browser Bulk Student ' + (index + 1),
+          studentId,
+          payerName: 'Bulk Test Payer',
           amount: 50000 + index,
           paymentMethod: 'cash',
           paymentDate: '2026-12-18'
@@ -173,7 +185,7 @@ try {
       if (response.status !== 201) break;
     }
     return statuses;
-  });
+  }, studentId);
   assert.equal(bulkSeed.length, 51);
   assert.ok(bulkSeed.every(status => status === 201), 'All bulk test payments should be accepted');
 
@@ -206,10 +218,10 @@ try {
   assert.equal(await staffPage.locator('#financePayments tbody tr').count(), 1, 'Date and method filters should return only the matching payment');
   assert.ok((await staffPage.locator('#financePayments').innerText()).includes('BROWSER-REF-001'));
 
-  const decimalStatuses = await staffPage.evaluate(async () => {
+  const decimalStatuses = await staffPage.evaluate(async studentId => {
     const payloads = [
-      { studentReference: 'BROWSER-CENTS-001', studentName: 'Browser Cents One', amount: 0.1, paymentMethod: 'other', paymentDate: '2026-12-19' },
-      { studentReference: 'BROWSER-CENTS-002', studentName: 'Browser Cents Two', amount: 0.2, paymentMethod: 'other', paymentDate: '2026-12-19' }
+      { studentId, payerName: 'Decimal Test Payer', amount: 0.1, paymentMethod: 'other', paymentDate: '2026-12-19' },
+      { studentId, payerName: 'Decimal Test Payer', amount: 0.2, paymentMethod: 'other', paymentDate: '2026-12-19' }
     ];
     const statuses = [];
     for (const payload of payloads) {
@@ -217,7 +229,7 @@ try {
       statuses.push(response.status);
     }
     return statuses;
-  });
+  }, studentId);
   assert.deepEqual(decimalStatuses, [201, 201], 'Small decimal payments should be accepted');
   await staffPage.locator('#financeDateFrom').fill('2026-12-19');
   await staffPage.locator('#financeDateTo').fill('2026-12-19');
@@ -279,13 +291,7 @@ try {
 
   const adminContext = await browser.newContext();
   const adminPage = await adminContext.newPage();
-  await adminPage.route('**/api/**', async route => {
-    const request = route.request();
-    const parsed = new URL(request.url());
-    const response = await route.fetch({ url: apiOrigin + parsed.pathname + parsed.search });
-    await route.fulfill({ response });
-  });
-  await adminPage.goto(webOrigin);
+  await adminPage.goto(apiOrigin);
   await adminPage.locator('#loginUsername').fill('system.admin.browser');
   await adminPage.locator('#loginPassword').fill(password);
   await adminPage.locator('#enterBtn').click();
@@ -300,18 +306,53 @@ try {
 
   const hodContext = await browser.newContext();
   const hodPage = await hodContext.newPage();
-  await hodPage.route('**/api/**', async route => {
-    const request = route.request();
-    const parsed = new URL(request.url());
-    const response = await route.fetch({ url: apiOrigin + parsed.pathname + parsed.search });
-    await route.fulfill({ response });
-  });
-  await hodPage.goto(webOrigin);
+  await hodPage.goto(apiOrigin);
   await hodPage.locator('#loginUsername').fill('finance.browser.hod');
   await hodPage.locator('#loginPassword').fill(password);
   await hodPage.locator('#enterBtn').click();
   await hodPage.locator('#rolePill').filter({ hasText: 'HOD' }).waitFor();
   await hodPage.locator('[data-page="finance"]').click();
+  await hodPage.locator('#financeFeeSchedules').waitFor();
+  await hodPage.locator('#feeScheduleAdd').click();
+  await hodPage.locator('input[name="programmeName"]').fill('Diploma in Nursing');
+  await hodPage.locator('input[name="cohortYear"]').fill('2026');
+  await hodPage.locator('input[name="academicYear"]').fill('2026/2027');
+  await hodPage.locator('input[name="feeCode"]').fill('REGISTRATION');
+  await hodPage.locator('input[name="feeName"]').fill('Registration fee');
+  await hodPage.locator('input[name="amount"]').fill('1800000');
+  await hodPage.locator('input[name="dueDate"]').fill('2027-01-31');
+  await hodPage.locator('.modal form button').click();
+  await hodPage.locator('#financeFeeSchedules').getByText('Registration fee').waitFor();
+  await hodPage.locator('#feeAssessStudent').click();
+  await hodPage.locator('.modal select[name="studentId"]').selectOption(studentId);
+  await hodPage.locator('.modal form button').click();
+  await hodPage.locator('.modal select[name="feeScheduleId"]').selectOption({ index: 0 });
+  await hodPage.locator('.modal form button').click();
+  await hodPage.locator('#financeFeeBalances').getByText('BROWSER-STUDENT-001').waitFor();
+  assert.ok((await hodPage.locator('#financeFeeBalances').innerText()).includes('1,800,000'),
+    'Fee assessment should appear in the student balance workspace');
+  await hodPage.locator('#feeProgrammePlanAdd').click();
+  await hodPage.locator('input[name="programmeName"]').fill('Diploma in Nursing');
+  await hodPage.locator('input[name="cohortYear"]').fill('2026');
+  await hodPage.locator('input[name="academicYear"]').fill('2026/2027');
+  await hodPage.locator('input[name="totalTuition"]').fill('1800000');
+  await hodPage.locator('input[name="schoolFeePerSemester"]').fill('100000');
+  await hodPage.locator('.modal form button').click();
+  await hodPage.locator('#financeProgrammePlans').getByText('1,800,000').waitFor();
+  await hodPage.locator('[data-page="academics"]').click();
+  await hodPage.locator('#academicStudentSelect').waitFor();
+  await hodPage.locator('#academicStudentSelect').selectOption(studentId);
+  await hodPage.locator('#academicYear').fill('2026/2027');
+  await hodPage.locator('#academicSemester').selectOption('1');
+  await hodPage.locator('#academicYearOfStudy').fill('1');
+  await hodPage.locator('#academicRegister').click();
+  await hodPage.locator('#academicEligibility').getByText('Cumulative payment limit').waitFor();
+  const academicStatus = await hodPage.locator('#academicEligibility').innerText();
+  assert.ok(academicStatus.includes('900,000'), 'First-semester tuition must be 50% of TZS 1,800,000 (TZS 900,000). UI: '+academicStatus);
+  assert.ok(academicStatus.includes('1,800,000'), 'Pending payments must not reduce carried debt until Finance verifies them');
+  assert.ok(academicStatus.includes('BLOCKED'), 'Unpaid cumulative fees must block Exam Number and Exam Slip eligibility');
+  await hodPage.locator('[data-page="finance"]').click();
+  await hodPage.locator('#financeSearch').waitFor();
   await hodPage.locator('#financeSearch').fill('BROWSER-REF-001');
   await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
   await hodPage.locator('tr').filter({ hasText: 'BROWSER-REF-001' }).locator('[data-finance-review]').click();
@@ -327,8 +368,8 @@ try {
   await hodPage.locator('#financeStatus').selectOption('');
   await hodPage.locator('#financeSearch').fill('');
   await hodPage.locator('[data-action="finance-add-payment"]').click();
-  await hodPage.locator('input[name="studentReference"]').fill('BROWSER-HOD-SELF-001');
-  await hodPage.locator('input[name="studentName"]').fill('Browser HOD Self Review');
+  await hodPage.locator('#financeStudentSelect').selectOption(studentId);
+  await hodPage.locator('input[name="payerName"]').fill('HOD Test Payer');
   await hodPage.locator('input[name="amount"]').fill('99000');
   await hodPage.locator('select[name="paymentMethod"]').selectOption('bank');
   await hodPage.locator('input[name="paymentReference"]').fill('BROWSER-HOD-SELF-REF');
@@ -363,13 +404,7 @@ try {
   // Browser-level forced password rotation: the new hire cannot access modules until changing the temporary password.
   const newHireContext = await browser.newContext();
   const newHirePage = await newHireContext.newPage();
-  await newHirePage.route('**/api/**', async route => {
-    const request = route.request();
-    const parsed = new URL(request.url());
-    const response = await route.fetch({ url: apiOrigin + parsed.pathname + parsed.search });
-    await route.fulfill({ response });
-  });
-  await newHirePage.goto(webOrigin);
+  await newHirePage.goto(apiOrigin);
   await newHirePage.locator('#loginUsername').fill('finance.browser.newhire');
   await newHirePage.locator('#loginPassword').fill(password);
   await newHirePage.locator('#enterBtn').click();
@@ -392,11 +427,52 @@ try {
   await newHirePage.unrouteAll({ behavior: 'wait' });
   await newHireContext.close();
 
+  const studentAdminPage = await browser.newPage();
+  await studentAdminPage.goto(apiOrigin);
+  await studentAdminPage.locator('#loginUsername').fill('system.admin.browser');
+  await studentAdminPage.locator('#loginPassword').fill(password);
+  await studentAdminPage.locator('#enterBtn').click();
+  await studentAdminPage.locator('#rolePill').filter({ hasText: 'ADMIN' }).waitFor();
+  await studentAdminPage.locator('[data-page="students"]').click();
+  await studentAdminPage.locator('#studentSearch').fill('BROWSER-STUDENT-001');
+  await studentAdminPage.locator('#studentRows').getByText('BROWSER-STUDENT-001').waitFor();
+  await studentAdminPage.locator('[data-student="'+studentId+'"]').click();
+  await studentAdminPage.locator('#studentPortalAccountBtn').click();
+  await studentAdminPage.locator('#modalRoot code').nth(1).waitFor();
+  const portalUsername = await studentAdminPage.locator('#modalRoot code').nth(0).innerText();
+  const portalTemporaryPassword = await studentAdminPage.locator('#modalRoot code').nth(1).innerText();
+  assert.ok(portalUsername.startsWith('NEM-'), 'Student portal username must be the permanent NEMAHAI Student ID');
+  assert.ok(portalTemporaryPassword.length >= 14, 'A strong one-time temporary password must be generated');
+  await studentAdminPage.locator('#closePortalCredentials').click();
+
+  const studentPage = await browser.newPage();
+  await studentPage.goto(apiOrigin);
+  await studentPage.locator('#loginUsername').fill(portalUsername);
+  await studentPage.locator('#loginPassword').fill(portalTemporaryPassword);
+  await studentPage.locator('#enterBtn').click();
+  await studentPage.locator('#forcedPasswordForm').waitFor();
+  await studentPage.locator('input[name="currentPassword"]').fill(portalTemporaryPassword);
+  await studentPage.locator('input[name="newPassword"]').fill('Browser-Student-Portal-Password-2026!');
+  await studentPage.locator('input[name="confirmPassword"]').fill('Browser-Student-Portal-Password-2026!');
+  await studentPage.locator('#forcedPasswordForm button[type="submit"]').click();
+  await studentPage.locator('#forcedPasswordForm').waitFor({ state: 'detached' });
+  await studentPage.locator('#studentPortalProfile').getByText(portalUsername).waitFor();
+  await studentPage.locator('#studentPortalSemesters').getByText('Not eligible').waitFor();
+  await studentPage.locator('#studentPortalTranscript').getByText('No published results are available yet.').waitFor();
+  await studentPage.locator('#studentPortalCertificates').getByText('No document requests yet.').waitFor();
+  const studentPortalMe = await studentPage.evaluate(async () => {
+    const response = await fetch('/api/auth/me');
+    return response.json();
+  });
+  assert.ok(studentPortalMe.user.roleCodes.includes('student'), 'Student login must be isolated to the Student role');
+  assert.equal(studentPortalMe.user.studentId, studentId, 'Student session must be linked to its own Student Registry record');
+  await studentPage.close();
+  await adminPage.close();
+
   console.log('Finance browser tests: PASS');
   console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, payment-date range filter, payment-method filter, verified-only revenue report, separate pending/rejected values, method breakdown, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial, forced password-change screen and post-rotation module access.');
 } finally {
   if (browser) await browser.close();
-  if (webServer) await new Promise(resolve => webServer.close(resolve));
   if (apiProcess && apiProcess.exitCode === null) {
     apiProcess.kill('SIGTERM');
     await Promise.race([new Promise(resolve => apiProcess.once('exit', resolve)), delay(3000)]);

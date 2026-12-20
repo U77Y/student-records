@@ -105,7 +105,7 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
     const username = parsed.data.username.toLowerCase();
     const result = await pool.query(
       `SELECT u.id, u.institution_id, u.username, u.full_name, u.password_hash,
-              u.status, u.is_active, u.must_change_password,
+              u.status, u.is_active, u.must_change_password, u.student_id,
               u.mfa_enabled, u.mfa_secret_encrypted, u.mfa_last_totp_step
        FROM users u
        WHERE lower(u.username) = $1
@@ -238,6 +238,7 @@ authRouter.post('/login', loginLimiter, async (req, res, next) => {
       institutionId: account.institution_id,
       username: account.username,
       fullName: account.full_name,
+      studentId: account.student_id ?? null,
       roleCodes: grants.role_codes,
       departmentIds: grants.department_ids,
       permissions: grants.permissions,
