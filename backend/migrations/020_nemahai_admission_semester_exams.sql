@@ -162,11 +162,11 @@ CREATE TABLE student_exam_numbers (
     FOREIGN KEY (override_id,institution_id) REFERENCES finance_fee_overrides(id,institution_id) ON DELETE RESTRICT
 );
 CREATE OR REPLACE FUNCTION prevent_student_exam_number_mutation()
-RETURNS trigger AS $
+RETURNS trigger AS $exam_fn$
 BEGIN
   RAISE EXCEPTION 'issued examination numbers are immutable';
 END;
-$ LANGUAGE plpgsql;
+$exam_fn$ LANGUAGE plpgsql;
 CREATE TRIGGER student_exam_numbers_no_update_delete
 BEFORE UPDATE OR DELETE ON student_exam_numbers
 FOR EACH ROW EXECUTE FUNCTION prevent_student_exam_number_mutation();
