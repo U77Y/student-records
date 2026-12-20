@@ -134,6 +134,7 @@ try {
 
   await staffPage.locator('[data-action="finance-add-payment"]').click();
   await staffPage.locator('#financeStudentSelect').selectOption(studentId);
+  await staffPage.locator('input[name="payerName"]').fill('Browser Test Payer');
   await staffPage.locator('input[name="amount"]').fill('125000');
   await staffPage.locator('select[name="paymentMethod"]').selectOption('bank');
   await staffPage.locator('input[name="paymentReference"]').fill('BROWSER-REF-001');
