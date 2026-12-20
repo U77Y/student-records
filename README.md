@@ -31,6 +31,7 @@ These documents collect institutional decisions before additional workflows are 
 
 - [User Roles, Permissions & Department Access Matrix](docs/NEMAHAI_USER_ROLES_PERMISSIONS_DEPARTMENT_ACCESS_MATRIX.md)
 - [Department Data Ownership & Field-Level Access Specification](docs/NEMAHAI_DEPARTMENT_DATA_OWNERSHIP_FIELD_LEVEL_ACCESS_SPECIFICATION.md)
+- [Canonical Data Dictionary & Field Catalogue](docs/NEMAHAI_CANONICAL_DATA_DICTIONARY_FIELD_CATALOGUE.md)
 
 - [Finance requirements discovery checklist](docs/NEMAHAI_FINANCE_DISCOVERY_CHECKLIST.md)
 - [Department Workflow Specifications — Batch 1 (Administration, Finance, Admissions & Registry, Academic, Examinations)](docs/NEMAHAI_DEPARTMENT_WORKFLOW_SPECIFICATIONS_BATCH_1_ADMIN_FINANCE_REGISTRY_ACADEMIC_EXAMINATIONS.md)
