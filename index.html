@@ -356,18 +356,21 @@ async function loadStudentPortal(){
  const profileHost=$('#studentPortalProfile'),semesterHost=$('#studentPortalSemesters');
  if(!profileHost||!semesterHost)return;
  try{
-  const [profileResult,semesterResult,transcriptResult,certificateResult]=await Promise.all([
-   api('/student-portal/me'),api('/student-portal/semesters'),
-   api('/academic/transcripts/'+encodeURIComponent(apiUser.studentId)),api('/certificates/requests')
+  const [profileResult,semesterResult]=await Promise.all([
+   api('/student-portal/me'),api('/student-portal/semesters')
+  ]);
+  const [transcriptResult,certificateResult]=await Promise.all([
+   api('/academic/transcripts/'+encodeURIComponent(profileResult.student.studentRecordId)).catch(error=>({transcript:[],error})),
+   api('/certificates/requests').catch(error=>({requests:[],error}))
   ]);
   if(page!=='student-portal')return;
   const student=profileResult.student;
   profileHost.innerHTML='<div class="student-card"><strong>'+esc(student.fullName)+'</strong><small>NEMAHAI Student ID: '+esc(student.studentId)+'</small><p>Registration No: '+esc(student.registrationNumber)+'</p><p>NACTVET Number: '+esc(student.nactvetNumber||'Not yet assigned')+'</p><p>'+esc(student.programmeName||'—')+' • '+esc(student.campusName||'—')+'</p><p>Cohort: '+esc(student.cohortYear??'—')+' • Status: <b>'+esc(student.studentStatus)+'</b></p></div>';
   const semesters=semesterResult.semesters||[];
   const transcriptHost=$('#studentPortalTranscript');
-  if(transcriptHost){const records=transcriptResult.transcript||[];transcriptHost.innerHTML=records.length?table(['Academic year','Semester','Course','Score','Grade','Points'],records.map(r=>'<tr><td>'+esc(r.academicYear)+'</td><td>'+r.semesterNumber+'</td><td>'+esc(r.courseCode+' — '+r.courseName)+'</td><td>'+esc(r.totalScore)+'</td><td><b>'+esc(r.grade)+'</b></td><td>'+esc(r.gradePoint)+'</td></tr>')):'No published results are available yet.'}
+  if(transcriptHost){const records=transcriptResult.transcript||[];transcriptHost.innerHTML=transcriptResult.error?'Transcript access is not available for this account.':records.length?table(['Academic year','Semester','Course','Score','Grade','Points'],records.map(r=>'<tr><td>'+esc(r.academicYear)+'</td><td>'+r.semesterNumber+'</td><td>'+esc(r.courseCode+' — '+r.courseName)+'</td><td>'+esc(r.totalScore)+'</td><td><b>'+esc(r.grade)+'</b></td><td>'+esc(r.gradePoint)+'</td></tr>')):'No published results are available yet.'}
   const certHost=$('#studentPortalCertificates');
-  if(certHost){const requests=certificateResult.requests||[];certHost.innerHTML=requests.length?table(['Document','Status','NACTVET status','Reference','Request date'],requests.map(r=>'<tr><td>'+esc(r.certificate_type)+'</td><td>'+esc(r.status)+'</td><td>'+esc(r.external_status)+'</td><td>'+esc(r.nactvet_reference||'—')+'</td><td>'+esc(new Date(r.created_at).toLocaleDateString())+'</td></tr>')):'No document requests yet.'}
+  if(certHost){const requests=certificateResult.requests||[];certHost.innerHTML=certificateResult.error?'Certificate request access is not available for this account.':requests.length?table(['Document','Status','NACTVET status','Reference','Request date'],requests.map(r=>'<tr><td>'+esc(r.certificate_type)+'</td><td>'+esc(r.status)+'</td><td>'+esc(r.external_status)+'</td><td>'+esc(r.nactvet_reference||'—')+'</td><td>'+esc(new Date(r.created_at).toLocaleDateString())+'</td></tr>')):'No document requests yet.'}
   semesterHost.innerHTML=semesters.length?table(
    ['Academic year','Semester','Tuition share','Tuition due','School fee','Previous debt','Verified paid','Outstanding to limit','School fee status','Exam Number','Exam Slip'],
    semesters.map(x=>'<tr><td>'+esc(x.academicYear)+'</td><td>Semester '+esc(x.semesterNumber)+' • Year '+esc(x.yearOfStudy)+'</td><td>'+esc(x.tuitionPercentage)+'%</td><td>'+money(x.tuitionDue)+'</td><td>'+money(x.schoolFeeDue)+'</td><td>'+money(x.previousDebt)+'</td><td>'+money(x.verifiedPaidAmount)+'</td><td><b>'+money(x.amountOutstandingToLimit)+'</b></td><td><span class="status '+(x.schoolFeeSatisfied?'paid':'pending')+'">'+(x.schoolFeeSatisfied?'Paid':'Outstanding')+'</span></td><td>'+esc(x.examNumber?.exam_number||'Not issued')+'</td><td>'+(x.eligibleToPrintSlip&&x.examNumber?'<button class="btn small primary" data-student-slip-print="'+esc(x.examNumber.id)+'">Print Exam Slip</button>':'<span class="status pending">Not eligible</span>')+'</td></tr>')
