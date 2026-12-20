@@ -50,8 +50,9 @@ studentPortalRouter.get('/me', async (req, res, next) => {
 studentPortalRouter.get('/semesters', async (req, res, next) => {
   const actor = studentActor(req, res);
   if (!actor) return;
+  const client = await pool.connect();
   try {
-    const enrollments = await pool.query(
+    const enrollments = await client.query(
       `SELECT academic_year,semester_number
        FROM academic_semester_enrollments
        WHERE institution_id=$1 AND student_id=$2
@@ -63,9 +64,9 @@ studentPortalRouter.get('/semesters', async (req, res, next) => {
       const academicYear = enrollment.academic_year;
       const semesterNumber = Number(enrollment.semester_number);
       const status = await semesterFinancialStatus(
-        pool, actor.institutionId, actor.studentId!, academicYear, semesterNumber
+        client, actor.institutionId, actor.studentId!, academicYear, semesterNumber
       );
-      const exam = await pool.query(
+      const exam = await client.query(
         `SELECT id,exam_number,issued_at
          FROM student_exam_numbers
          WHERE institution_id=$1 AND student_id=$2 AND academic_year=$3 AND semester_number=$4`,
@@ -85,8 +86,8 @@ studentPortalRouter.get('/semesters', async (req, res, next) => {
     }));
     res.json({ semesters });
   } catch (error) { next(error); }
+  finally { client.release(); }
 });
-
 studentPortalRouter.post('/exam-slips/:id/print', async (req, res, next) => {
   const actor = studentActor(req, res);
   if (!actor) return;
