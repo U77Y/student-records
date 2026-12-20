@@ -673,11 +673,14 @@ try {
   assert.equal(tuitionVerified.response.status,200);
   const clearedEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
   assert.equal(clearedEligibility.data.eligibility.eligibleToIssueExamNumber,true);
-  assert.equal(clearedEligibility.data.eligibility.eligibleToSitExam,true);
+  assert.equal(clearedEligibility.data.eligibility.eligibleToSitExam,false,'Financial clearance alone is not enough to sit an exam before an Exam Number is issued');
   const examNumber = await request('/api/academic/exam-numbers',{
     method:'POST',cookie:hodCookie,body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1}
   });
   assert.equal(examNumber.response.status,201,`Exam number issuance failed: ${JSON.stringify(examNumber.data)}`);
+  const issuedExamEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(issuedExamEligibility.data.eligibility.eligibleToSitExam,true,
+    'Student may sit only after an Exam Number has been issued and financial eligibility is met');
   const portalAccount = await request('/api/students/'+semesterStudentId+'/portal-account',{
     method:'POST',cookie:adminCookie,body:{}
   });
