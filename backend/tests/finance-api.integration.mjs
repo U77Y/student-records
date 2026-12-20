@@ -1016,13 +1016,6 @@ try {
     body:{componentCode:'FINAL',componentName:'Final Examination',componentType:'final_exam',maxScore:100,weightPercent:100}
   });
   assert.equal(exceptionFinalExam.response.status,201);
-  const examMarkWithoutOverride = await request('/api/academic/marks',{
-    method:'POST',cookie:hodCookie,
-    body:{courseEnrollmentId:exceptionCourseEnrollment.data.courseEnrollment.id,
-      componentId:exceptionFinalExam.data.assessment.id,score:60,reason:'Attempt before finance exam eligibility approval'}
-  });
-  assert.equal(examMarkWithoutOverride.response.status,402,
-    'Final examination marks must be blocked until full financial clearance or Finance exam-eligibility override');
   const numberOverride = await request('/api/finance/fees/overrides',{
     method:'POST',cookie:hodCookie,
     body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1,
@@ -1033,6 +1026,13 @@ try {
     method:'POST',cookie:hodCookie,body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1}
   });
   assert.equal(overrideExamNumber.response.status,201,'Finance HOD exception should permit exam number after mandatory school fee is paid');
+  const examMarkWithoutOverride = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:exceptionCourseEnrollment.data.courseEnrollment.id,
+      componentId:exceptionFinalExam.data.assessment.id,score:60,reason:'Attempt before finance exam eligibility approval'}
+  });
+  assert.equal(examMarkWithoutOverride.response.status,402,
+    'Final examination marks must be blocked until full financial clearance or Finance exam-eligibility override');
   const blockedPrint = await request('/api/academic/exam-numbers/'+overrideExamNumber.data.examNumber.id+'/print',{
     method:'POST',cookie:hodCookie,body:{}
   });
