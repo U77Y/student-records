@@ -3,6 +3,7 @@ import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { randomBytes } from 'node:crypto';
 import { pool } from '../db';
+import { archivePasswordHash } from '../password-history';
 import { requireAuth, requirePermission } from '../middleware/auth';
 
 export const studentsRouter = Router();
@@ -325,7 +326,7 @@ studentsRouter.post('/:id/portal-account/reset', requireAuth, requirePermission(
   try {
     await client.query('BEGIN');
     const account = await client.query(
-      `SELECT u.id, u.username, s.nemahai_student_id
+      `SELECT u.id, u.username, u.password_hash, s.nemahai_student_id
        FROM users u
        JOIN student_records s ON s.id = u.student_id AND s.institution_id = u.institution_id
        WHERE u.institution_id = $1 AND u.student_id = $2
@@ -337,6 +338,7 @@ studentsRouter.post('/:id/portal-account/reset', requireAuth, requirePermission(
       return res.status(404).json({ error: 'STUDENT_PORTAL_ACCOUNT_NOT_FOUND' });
     }
     const row = account.rows[0];
+    await archivePasswordHash(client, row.id, actor.institutionId, row.password_hash);
     await client.query(
       `UPDATE users SET password_hash = $1, must_change_password = TRUE,
          password_changed_at = NOW(), updated_at = NOW()
