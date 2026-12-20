@@ -427,23 +427,23 @@ try {
   await newHirePage.unrouteAll({ behavior: 'wait' });
   await newHireContext.close();
 
-  const adminPage = await browser.newPage();
-  await adminPage.goto(apiOrigin);
-  await adminPage.locator('#loginUsername').fill('system.admin.browser');
-  await adminPage.locator('#loginPassword').fill(password);
-  await adminPage.locator('#enterBtn').click();
-  await adminPage.locator('#rolePill').filter({ hasText: 'ADMIN' }).waitFor();
-  await adminPage.locator('[data-page="students"]').click();
-  await adminPage.locator('#studentSearch').fill('BROWSER-STUDENT-001');
-  await adminPage.locator('#studentRows').getByText('BROWSER-STUDENT-001').waitFor();
-  await adminPage.locator('[data-student="'+studentId+'"]').click();
-  await adminPage.locator('#studentPortalAccountBtn').click();
-  await adminPage.locator('#modalRoot code').nth(1).waitFor();
-  const portalUsername = await adminPage.locator('#modalRoot code').nth(0).innerText();
-  const portalTemporaryPassword = await adminPage.locator('#modalRoot code').nth(1).innerText();
+  const studentAdminPage = await browser.newPage();
+  await studentAdminPage.goto(apiOrigin);
+  await studentAdminPage.locator('#loginUsername').fill('system.admin.browser');
+  await studentAdminPage.locator('#loginPassword').fill(password);
+  await studentAdminPage.locator('#enterBtn').click();
+  await studentAdminPage.locator('#rolePill').filter({ hasText: 'ADMIN' }).waitFor();
+  await studentAdminPage.locator('[data-page="students"]').click();
+  await studentAdminPage.locator('#studentSearch').fill('BROWSER-STUDENT-001');
+  await studentAdminPage.locator('#studentRows').getByText('BROWSER-STUDENT-001').waitFor();
+  await studentAdminPage.locator('[data-student="'+studentId+'"]').click();
+  await studentAdminPage.locator('#studentPortalAccountBtn').click();
+  await studentAdminPage.locator('#modalRoot code').nth(1).waitFor();
+  const portalUsername = await studentAdminPage.locator('#modalRoot code').nth(0).innerText();
+  const portalTemporaryPassword = await studentAdminPage.locator('#modalRoot code').nth(1).innerText();
   assert.ok(portalUsername.startsWith('NEM-'), 'Student portal username must be the permanent NEMAHAI Student ID');
   assert.ok(portalTemporaryPassword.length >= 14, 'A strong one-time temporary password must be generated');
-  await adminPage.locator('#closePortalCredentials').click();
+  await studentAdminPage.locator('#closePortalCredentials').click();
 
   const studentPage = await browser.newPage();
   await studentPage.goto(apiOrigin);
