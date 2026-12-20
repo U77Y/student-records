@@ -50,14 +50,14 @@ async function seed() {
   )).rows[0].id;
 
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create','mfa.reset.review_staff','mfa.reset.review_admin')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create','mfa.reset.review_staff','mfa.reset.review_admin','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','finance.fees.override')"
   );
-  assert.equal(grants.rows.length, 18, 'Finance payments, fees, password reset, account lifecycle, audit, session, provisioning and MFA recovery permissions must exist after migrations');
+  assert.equal(grants.rows.length, 23, 'Finance, semester, exam, password reset, account lifecycle, audit, session, provisioning and MFA permissions must exist after migrations');
   for (const grant of grants.rows) {
     if (['finance.payments.read','finance.payments.create','finance.fees.read','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
     }
-    if (['finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','password_reset.request'].includes(grant.code)) {
+    if (['finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
     }
     if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff','audit.logs.read_staff','sessions.manage_staff','staff.create','mfa.reset.review_staff'].includes(grant.code)) {
