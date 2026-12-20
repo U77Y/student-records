@@ -86,8 +86,10 @@ financeFeesRouter.post('/schedules', requireAuth, requirePermission('finance.fee
     return res.status(409).json({ error: 'PROGRAMME_FEE_PLAN_REQUIRED_FOR_TUITION_AND_SCHOOL_FEE' });
   }
   if (!await requireFinanceDepartment(req, res)) return;
+  const client = await pool.connect();
   try {
-    const result = await pool.query(
+    await client.query('BEGIN');
+    const result = await client.query(
       `INSERT INTO fee_schedules
          (institution_id, programme_name, cohort_year, academic_year, fee_code,
           fee_name, amount, due_date, created_by)
@@ -99,7 +101,7 @@ financeFeesRouter.post('/schedules', requireAuth, requirePermission('finance.fee
        parsed.data.amount, parsed.data.dueDate || null, actor.id]
     );
     const schedule = result.rows[0];
-    await pool.query(
+    await client.query(
       `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
        VALUES ($1,$2,'finance.fee_schedule.created','fee_schedule',$3,$4::jsonb)`,
       [actor.institutionId, actor.id, schedule.id, JSON.stringify({
@@ -107,19 +109,20 @@ financeFeesRouter.post('/schedules', requireAuth, requirePermission('finance.fee
         academicYear: schedule.academic_year, feeCode: schedule.fee_code, amount: schedule.amount
       })]
     );
+    await client.query('COMMIT');
     res.status(201).json({ schedule: {
       id: schedule.id, programmeName: schedule.programme_name, cohortYear: Number(schedule.cohort_year),
       academicYear: schedule.academic_year, feeCode: schedule.fee_code, feeName: schedule.fee_name,
       amount: schedule.amount, dueDate: schedule.due_date, status: schedule.status, createdAt: schedule.created_at
     } });
   } catch (error: any) {
+    await client.query('ROLLBACK').catch(() => undefined);
     if (error.code === '23505' && error.constraint === 'fee_schedules_identity_unique') {
       return res.status(409).json({ error: 'FEE_SCHEDULE_ALREADY_EXISTS' });
     }
     next(error);
-  }
+  } finally { client.release(); }
 });
-
 financeFeesRouter.post('/assessments', requireAuth, requirePermission('finance.fees.manage'), async (req, res, next) => {
   const parsed = assessmentSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'INVALID_FEE_ASSESSMENT_INPUT' });
