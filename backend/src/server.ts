@@ -1,4 +1,5 @@
 import express from 'express';
+import path from 'node:path';
 import session from 'express-session';
 import connectPgSimple from 'connect-pg-simple';
 import helmet from 'helmet';
@@ -15,7 +16,24 @@ const PgSession = connectPgSimple(session);
 
 if (isProduction) app.set('trust proxy', 1);
 
-app.use(helmet());
+// The current UI is a single HTML file with inline JS/CSS. Keep it same-origin
+// with the API; this explicit CSP permits those existing inline blocks.
+// Replace unsafe-inline with nonce/hash policies when the UI is modularised.
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:', 'https:'],
+      fontSrc: ["'self'", 'data:', 'https:'],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      frameAncestors: ["'none'"]
+    }
+  }
+}));
 app.use(cors({
   origin: env.APP_ORIGIN,
   credentials: true,
@@ -55,6 +73,13 @@ app.use(session({
     maxAge: 30 * 60 * 1000
   }
 }));
+
+// Serve only the application entry point. Never expose the repository tree.
+app.get('/', (_req, res, next) => {
+  res.sendFile(path.resolve(process.cwd(), '..', 'index.html'), (error) => {
+    if (error) next(error);
+  });
+});
 
 app.get('/api/health', async (_req, res) => {
   try {
