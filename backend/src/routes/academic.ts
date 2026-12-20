@@ -180,8 +180,8 @@ academicRouter.post('/enrollments',requireAuth,requirePermission('academic.enrol
        (institution_id,enrollment_id,student_id,fee_plan_id,academic_year,semester_number,year_of_study,
         tuition_percentage,tuition_due,school_fee_due,due_date,created_by)
        VALUES($1,$2,$3,$4,$5,$6,$7,$8,
-         CASE WHEN $6=1 THEN ROUND($9::numeric*0.50,2)
-              WHEN $6=2 THEN ROUND($9::numeric*0.30,2)
+         CASE WHEN $6::smallint=1::smallint THEN ROUND($9::numeric*0.50,2)
+              WHEN $6::smallint=2::smallint THEN ROUND($9::numeric*0.30,2)
               ELSE $9::numeric-ROUND($9::numeric*0.50,2)-ROUND($9::numeric*0.30,2) END,
          $10,$11,$12)
        RETURNING id,tuition_percentage,tuition_due::text,school_fee_due::text,total_due::text,due_date`,
