@@ -581,6 +581,16 @@ try {
   assert.equal(adjustedBalance.data.balances[0].debitAdjustments, '10000.00');
   assert.equal(adjustedBalance.data.balances[0].balance, '1510000.00',
     'Fee balance must include audited debit/credit adjustments');
+  const feeLedgerAudit = await pool.query(
+    `SELECT action,entity_id FROM audit_logs
+     WHERE institution_id=$1 AND entity_id = ANY($2::uuid[])`,
+    [fixtures.institution,[createdFeeSchedule.data.schedule.id,feeAssessment.data.assessment.id,
+      creditAdjustment.data.adjustment.id,debitAdjustment.data.adjustment.id]]
+  );
+  assert.deepEqual(new Set(feeLedgerAudit.rows.map(row=>row.action)),new Set([
+    'finance.fee_schedule.created','finance.fee_assessment.created',
+    'finance.fee_adjustment.created'
+  ]),'Fee schedules, assessments and adjustments must each leave an audit event');
 
   // Semester fee policy: 50/30/20 tuition, school fee at each semester start,
   // cumulative arrears, finance exceptions and exam-slip print gating.
