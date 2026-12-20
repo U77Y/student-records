@@ -10,6 +10,7 @@ import { authRouter } from './routes/auth';
 import { departmentsRouter } from './routes/departments';
 import { usersRouter } from './routes/users';
 import { financeRouter } from './routes/finance';
+import { financeFeesRouter } from './routes/finance-fees';
 import { studentsRouter } from './routes/students';
 
 const app = express();
@@ -93,6 +94,7 @@ app.get('/api/health', async (_req, res) => {
 app.use('/api/auth', authRouter);
 app.use('/api/departments', departmentsRouter);
 app.use('/api/users', usersRouter);
+app.use('/api/finance/fees', financeFeesRouter);
 app.use('/api/finance', financeRouter);
 app.use('/api/students', studentsRouter);
 
