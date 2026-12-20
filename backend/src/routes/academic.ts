@@ -461,6 +461,11 @@ academicRouter.post('/offerings',requireAuth,requirePermission('academic.courses
        VALUES($1,$2,$3,$4,$5,$6) RETURNING id,course_id,academic_year,semester_number,year_of_study,status`,
       [actor.institutionId,parsed.data.courseId,parsed.data.academicYear,parsed.data.semesterNumber,parsed.data.yearOfStudy,actor.id]
     );
+    await pool.query(
+      `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
+       VALUES($1,$2,'academic.course_offering.created','academic_course_offering',$3,$4::jsonb)`,
+      [actor.institutionId,actor.id,result.rows[0].id,JSON.stringify(parsed.data)]
+    );
     res.status(201).json({offering:result.rows[0]});
   }catch(error:any){
     if(error.code==='23505')return res.status(409).json({error:'COURSE_OFFERING_ALREADY_EXISTS'});
@@ -493,6 +498,13 @@ academicRouter.post('/course-enrollments',requireAuth,requirePermission('academi
       `INSERT INTO academic_course_enrollments(institution_id,semester_enrollment_id,student_id,offering_id,created_by)
        VALUES($1,$2,$3,$4,$5) RETURNING id,semester_enrollment_id,student_id,offering_id,status`,
       [actor.institutionId,r.id,r.student_id,r.offering_id,actor.id]
+    );
+    await pool.query(
+      `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
+       VALUES($1,$2,'academic.course_enrollment.created','academic_course_enrollment',$3,$4::jsonb)`,
+      [actor.institutionId,actor.id,created.rows[0].id,JSON.stringify({
+        semesterEnrollmentId:parsed.data.semesterEnrollmentId,offeringId:parsed.data.offeringId
+      })]
     );
     res.status(201).json({courseEnrollment:created.rows[0]});
   }catch(error:any){
@@ -534,6 +546,14 @@ academicRouter.post('/offerings/:id/assessments',requireAuth,requirePermission('
        RETURNING id,component_code,component_name,component_type,max_score::text,weight_percent::text`,
       [actor.institutionId,id.data,parsed.data.componentCode.toUpperCase(),parsed.data.componentName,
        parsed.data.componentType,parsed.data.maxScore,parsed.data.weightPercent,actor.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
+       VALUES($1,$2,'academic.assessment_component.created','academic_assessment_component',$3,$4::jsonb)`,
+      [actor.institutionId,actor.id,created.rows[0].id,JSON.stringify({
+        offeringId:id.data,componentCode:parsed.data.componentCode,weightPercent:parsed.data.weightPercent,
+        componentType:parsed.data.componentType
+      })]
     );
     await client.query('COMMIT');
     res.status(201).json({assessment:created.rows[0]});
@@ -643,6 +663,11 @@ academicRouter.post('/grading-scale',requireAuth,requirePermission('academic.gra
        VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,grade_code,min_score,max_score,grade_point,classification`,
       [actor.institutionId,parsed.data.gradeCode.toUpperCase(),parsed.data.minScore,parsed.data.maxScore,
        parsed.data.gradePoint,parsed.data.classification,actor.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
+       VALUES($1,$2,'academic.grading_scale.created','academic_grading_scale',$3,$4::jsonb)`,
+      [actor.institutionId,actor.id,created.rows[0].id,JSON.stringify(parsed.data)]
     );
     await client.query('COMMIT');res.status(201).json({grade:created.rows[0]});
   }catch(error:any){await client.query('ROLLBACK').catch(()=>undefined);if(error.code==='23505')return res.status(409).json({error:'GRADE_CODE_ALREADY_EXISTS'});next(error);}
