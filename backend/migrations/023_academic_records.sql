@@ -43,6 +43,7 @@ CREATE TABLE academic_course_enrollments (
   created_by UUID NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT academic_course_enrollments_id_tenant_unique UNIQUE(id,institution_id),
+  CONSTRAINT academic_course_enrollments_offering_identity_unique UNIQUE(id,offering_id,institution_id),
   CONSTRAINT academic_course_enrollments_identity_unique UNIQUE(institution_id,semester_enrollment_id,offering_id),
   CONSTRAINT academic_course_enrollments_semester_tenant_fk FOREIGN KEY(semester_enrollment_id,institution_id)
     REFERENCES academic_semester_enrollments(id,institution_id) ON DELETE RESTRICT,
@@ -65,6 +66,7 @@ CREATE TABLE academic_assessment_components (
   created_by UUID NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT academic_assessment_components_id_tenant_unique UNIQUE(id,institution_id),
+  CONSTRAINT academic_assessment_components_offering_identity_unique UNIQUE(id,offering_id,institution_id),
   CONSTRAINT academic_assessment_components_code_unique UNIQUE(institution_id,offering_id,component_code),
   CONSTRAINT academic_assessment_components_offering_tenant_fk FOREIGN KEY(offering_id,institution_id)
     REFERENCES academic_course_offerings(id,institution_id) ON DELETE RESTRICT,
@@ -76,14 +78,15 @@ CREATE TABLE academic_marks (
   institution_id UUID NOT NULL REFERENCES institutions(id),
   course_enrollment_id UUID NOT NULL,
   component_id UUID NOT NULL,
+  offering_id UUID NOT NULL,
   score NUMERIC(7,2) NOT NULL CHECK(score >= 0),
   entered_by UUID NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT academic_marks_identity_unique UNIQUE(institution_id,course_enrollment_id,component_id),
-  CONSTRAINT academic_marks_enrollment_tenant_fk FOREIGN KEY(course_enrollment_id,institution_id)
-    REFERENCES academic_course_enrollments(id,institution_id) ON DELETE RESTRICT,
-  CONSTRAINT academic_marks_component_tenant_fk FOREIGN KEY(component_id,institution_id)
-    REFERENCES academic_assessment_components(id,institution_id) ON DELETE RESTRICT,
+  CONSTRAINT academic_marks_enrollment_offering_fk FOREIGN KEY(course_enrollment_id,offering_id,institution_id)
+    REFERENCES academic_course_enrollments(id,offering_id,institution_id) ON DELETE RESTRICT,
+  CONSTRAINT academic_marks_component_offering_fk FOREIGN KEY(component_id,offering_id,institution_id)
+    REFERENCES academic_assessment_components(id,offering_id,institution_id) ON DELETE RESTRICT,
   CONSTRAINT academic_marks_enterer_tenant_fk FOREIGN KEY(entered_by,institution_id)
     REFERENCES users(id,institution_id) ON DELETE RESTRICT
 );
