@@ -1,4 +1,13 @@
 -- Link one authenticated student portal account to each permanent Student Registry record.
+-- Preserve the exact student identity and placement shown on an issued Exam Slip.
+ALTER TABLE student_exam_numbers
+  ADD COLUMN student_name_snapshot VARCHAR(180),
+  ADD COLUMN nemahai_student_id_snapshot VARCHAR(32),
+  ADD COLUMN nactvet_number_snapshot VARCHAR(100),
+  ADD COLUMN registration_number_snapshot VARCHAR(100),
+  ADD COLUMN programme_name_snapshot VARCHAR(180),
+  ADD COLUMN campus_name_snapshot VARCHAR(180),
+  ADD COLUMN year_of_study_snapshot SMALLINT;
 ALTER TABLE users
   ADD COLUMN student_id UUID;
 
