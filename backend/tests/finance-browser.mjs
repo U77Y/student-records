@@ -340,7 +340,7 @@ try {
   await hodPage.locator('#academicRegister').click();
   await hodPage.locator('#academicEligibility').getByText('Financial clearance').waitFor();
   const academicStatus = await hodPage.locator('#academicEligibility').innerText();
-  assert.ok(academicStatus.includes('50%'), 'Academic semester account must apply the 50% first-semester tuition rule');
+  assert.ok(academicStatus.includes('900,000'), 'First-semester tuition must be 50% of TZS 1,800,000 (TZS 900,000). UI: '+academicStatus);
   assert.ok(academicStatus.includes('1,800,000'), 'Pending payments must not reduce carried debt until Finance verifies them');
   assert.ok(academicStatus.includes('BLOCKED'), 'Unpaid cumulative fees must block Exam Number and Exam Slip eligibility');
   await hodPage.locator('[data-page="finance"]').click();
