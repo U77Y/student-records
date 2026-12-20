@@ -145,6 +145,23 @@ BEGIN
       WHERE code IN ('finance.payments.read', 'finance.payments.create', 'finance.payments.review')) <> 3 THEN
     RAISE EXCEPTION 'Finance permissions were not seeded';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'finance_payments'
+      AND column_name = 'student_id' AND is_nullable = 'YES'
+  ) THEN
+    RAISE EXCEPTION 'Finance payment Registry link must be nullable for historical records';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'finance_payments_student_tenant_fk'
+      AND contype = 'f'
+  ) THEN
+    RAISE EXCEPTION 'Finance payment must enforce institution-scoped Student Registry ownership';
+  END IF;
+  IF to_regclass('public.idx_finance_payments_student_id') IS NULL THEN
+    RAISE EXCEPTION 'Finance Student Registry lookup index was not created';
+  END IF;
   IF (SELECT COUNT(*) FROM pg_constraint
       WHERE conname IN (
         'roles_id_institution_unique',
