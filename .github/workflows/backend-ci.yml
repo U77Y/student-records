@@ -9,6 +9,7 @@ on:
     paths:
       - 'backend/**'
       - 'index.html'
+      - 'package.json'
       - 'scripts/**'
       - '.github/workflows/backend-ci.yml'
   push:
@@ -46,6 +47,8 @@ jobs:
         run: npm audit --audit-level=high
       - name: Typecheck
         run: npm run typecheck
+      - name: Verify root project command delegates to backend
+        run: npm --prefix .. run typecheck
       - name: Build
         run: npm run build
       - name: Verify production configuration security
