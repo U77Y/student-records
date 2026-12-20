@@ -155,7 +155,6 @@ try {
     cookie: adminCookie,
     body: {
       registrationNumber: 'NEM-REG-001',
-      nactvetNumber: 'NACTVET-TEST-001',
       firstName: 'Asha',
       middleName: 'Neema',
       lastName: 'Mushi',
@@ -200,6 +199,7 @@ try {
     cookie: adminCookie,
     body: {
       registrationNumber: 'NEM-REG-001',
+      nactvetNumber: 'NACTVET-TEST-001',
       firstName: 'Asha',
       middleName: 'Neema',
       lastName: 'Mushi',
