@@ -673,7 +673,7 @@ try {
     method:'POST',cookie:studentCookie,body:{}
   });
   assert.equal(studentPrintedSlip.response.status,200,`Student self-service printing failed: ${JSON.stringify(studentPrintedSlip.data)}`);
-  assert.equal(studentPrintedSlip.data.slip.printCount,2,'Staff and student print events must both be recorded');
+  assert.equal(studentPrintedSlip.data.slip.printCount,1,'Student self-print must be recorded as the first print event');
   const studentPrintAudit = await pool.query(
     `SELECT COUNT(*)::int AS count FROM exam_slip_print_events
      WHERE institution_id=$1 AND exam_number_id=$2 AND printed_by=$3`,
@@ -686,7 +686,7 @@ try {
     method:'POST',cookie:hodCookie,body:{}
   });
   assert.equal(printedSlip.response.status,200,`Exam slip printing failed: ${JSON.stringify(printedSlip.data)}`);
-  assert.equal(printedSlip.data.slip.printCount,1);
+  assert.equal(printedSlip.data.slip.printCount,2,'The subsequent staff print must increment the shared print history');
   assert.equal(printedSlip.data.slip.studentId.startsWith('NEM-'),true);
   const printAudit = await pool.query(
     `SELECT COUNT(*)::int AS count FROM exam_slip_print_events
