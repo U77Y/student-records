@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,13 +17,10 @@ if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required.');
 const { Pool } = pg;
 const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const apiPort = Number(process.env.TEST_API_PORT || 4173);
-const webPort = Number(process.env.TEST_WEB_PORT || 5500);
 const apiOrigin = `http://127.0.0.1:${apiPort}`;
-const webOrigin = `http://127.0.0.1:${webPort}`;
 const password = 'Browser-Test-Only-2026!';
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 let apiProcess;
-let webServer;
 let browser;
 
 async function seedUsers() {
@@ -93,34 +89,25 @@ try {
       ...process.env,
       NODE_ENV: 'test',
       PORT: String(apiPort),
-      APP_ORIGIN: webOrigin,
+      APP_ORIGIN: apiOrigin,
       SESSION_SECRET: 'browser-test-session-secret-at-least-32-characters',
       MFA_ENCRYPTION_KEY: mfaEncryptionKey
     },
     stdio: 'inherit'
   });
 
-  const html = await readFile(path.join(repoRoot, 'index.html'));
-  webServer = createServer((_req, res) => {
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-    res.end(html);
-  });
-  await new Promise((resolve, reject) => {
-    webServer.once('error', reject);
-    webServer.listen(webPort, '127.0.0.1', resolve);
-  });
   await waitFor(`${apiOrigin}/api/health`);
+  const uiResponse = await fetch(apiOrigin);
+  assert.equal(uiResponse.status, 200, 'The API server must also serve the frontend entry point');
+  assert.match(uiResponse.headers.get('content-type') || '', /text\/html/i);
+  const uiHtml = await uiResponse.text();
+  assert.match(uiHtml, /const API_BASE='\/api'/, 'The frontend must use the same-origin API path');
+  assert.match(uiResponse.headers.get('content-security-policy') || '', /script-src/);
 
   browser = await chromium.launch({ headless: true });
   const staffContext = await browser.newContext({ acceptDownloads: true });
   const staffPage = await staffContext.newPage();
-  await staffPage.route('**/api/**', async route => {
-    const request = route.request();
-    const target = apiOrigin + new URL(request.url()).pathname + new URL(request.url()).search;
-    const response = await route.fetch({ url: target });
-    await route.fulfill({ response });
-  });
-  await staffPage.goto(webOrigin);
+  await staffPage.goto(apiOrigin);
   await staffPage.locator('#loginUsername').fill('finance.browser.staff');
   await staffPage.locator('#loginPassword').fill(password);
   await staffPage.locator('#enterBtn').click();
@@ -396,7 +383,6 @@ try {
   console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, payment-date range filter, payment-method filter, verified-only revenue report, separate pending/rejected values, method breakdown, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial, forced password-change screen and post-rotation module access.');
 } finally {
   if (browser) await browser.close();
-  if (webServer) await new Promise(resolve => webServer.close(resolve));
   if (apiProcess && apiProcess.exitCode === null) {
     apiProcess.kill('SIGTERM');
     await Promise.race([new Promise(resolve => apiProcess.once('exit', resolve)), delay(3000)]);
