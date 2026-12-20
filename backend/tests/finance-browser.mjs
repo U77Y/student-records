@@ -48,9 +48,9 @@ async function seedUsers() {
     [institutionId]
   )).rows[0].id;
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','mfa.reset.review_staff','students.portal.manage','student.portal.access')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','mfa.reset.review_staff','students.portal.manage','student.portal.access','students.read')"
   );
-  assert.equal(grants.rows.length, 14, 'Finance fees, academic semester/exam, Student Portal and MFA permissions must exist after migrations');
+  assert.equal(grants.rows.length, 15, 'Finance fees, academic semester/exam, Student Registry, Student Portal and MFA permissions must exist after migrations');
   for (const grant of grants.rows) {
     if (grant.code === 'student.portal.access') {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [studentRoleId, grant.id]);
@@ -426,6 +426,46 @@ try {
   await newHirePage.waitForLoadState('networkidle');
   await newHirePage.unrouteAll({ behavior: 'wait' });
   await newHireContext.close();
+
+  const adminPage = await browser.newPage();
+  await adminPage.goto(apiOrigin);
+  await adminPage.locator('#loginUsername').fill('system.admin.browser');
+  await adminPage.locator('#loginPassword').fill(password);
+  await adminPage.locator('#enterBtn').click();
+  await adminPage.locator('#rolePill').filter({ hasText: 'ADMIN' }).waitFor();
+  await adminPage.locator('[data-page="students"]').click();
+  await adminPage.locator('#studentSearch').fill('BROWSER-STUDENT-001');
+  await adminPage.locator('#studentRows').getByText('BROWSER-STUDENT-001').waitFor();
+  await adminPage.locator('[data-student="'+studentId+'"]').click();
+  await adminPage.locator('#studentPortalAccountBtn').click();
+  await adminPage.locator('#modalRoot code').nth(1).waitFor();
+  const portalUsername = await adminPage.locator('#modalRoot code').nth(0).innerText();
+  const portalTemporaryPassword = await adminPage.locator('#modalRoot code').nth(1).innerText();
+  assert.ok(portalUsername.startsWith('NEM-'), 'Student portal username must be the permanent NEMAHAI Student ID');
+  assert.ok(portalTemporaryPassword.length >= 14, 'A strong one-time temporary password must be generated');
+  await adminPage.locator('#closePortalCredentials').click();
+
+  const studentPage = await browser.newPage();
+  await studentPage.goto(apiOrigin);
+  await studentPage.locator('#loginUsername').fill(portalUsername);
+  await studentPage.locator('#loginPassword').fill(portalTemporaryPassword);
+  await studentPage.locator('#enterBtn').click();
+  await studentPage.locator('#forcedPasswordForm').waitFor();
+  await studentPage.locator('input[name="currentPassword"]').fill(portalTemporaryPassword);
+  await studentPage.locator('input[name="newPassword"]').fill('Browser-Student-Portal-Password-2026!');
+  await studentPage.locator('input[name="confirmPassword"]').fill('Browser-Student-Portal-Password-2026!');
+  await studentPage.locator('#forcedPasswordForm button[type="submit"]').click();
+  await studentPage.locator('#forcedPasswordForm').waitFor({ state: 'detached' });
+  await studentPage.locator('#studentPortalProfile').getByText(portalUsername).waitFor();
+  await studentPage.locator('#studentPortalSemesters').getByText('Not eligible').waitFor();
+  const studentPortalMe = await studentPage.evaluate(async () => {
+    const response = await fetch('/api/auth/me');
+    return response.json();
+  });
+  assert.ok(studentPortalMe.user.roleCodes.includes('student'), 'Student login must be isolated to the Student role');
+  assert.equal(studentPortalMe.user.studentId, studentId, 'Student session must be linked to its own Student Registry record');
+  await studentPage.close();
+  await adminPage.close();
 
   console.log('Finance browser tests: PASS');
   console.log('Covered: server login, Finance workspace, payment submission, case-insensitive search, payment-date range filter, payment-method filter, verified-only revenue report, separate pending/rejected values, method breakdown, pending status filter, complete 52-row CSV export across pagination, load-more pagination, HOD verification, verified status filter, staff review denial and HOD self-review denial, forced password-change screen and post-rotation module access.');
