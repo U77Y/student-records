@@ -1,0 +1,13 @@
+{
+  "name": "nemahai-cmis",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NEMAHAI College Management Information System",
+  "scripts": {
+    "setup": "npm --prefix backend install",
+    "dev": "npm --prefix backend run dev",
+    "typecheck": "npm --prefix backend run typecheck",
+    "build": "npm --prefix backend run build",
+    "start": "npm --prefix backend start"
+  }
+}
