@@ -131,7 +131,7 @@ academicRouter.get('/eligibility',requireAuth,requirePermission('academic.exam.r
       eligibleToSitExam:status.schoolFeeSatisfied&&(status.paidInFull||Boolean(overrides.examEligibility)),
       examNumber:examNumberIssued.rows[0]||null,
       financeMessage:status.schoolFeeSatisfied&&status.paidInFull?'Financial clearance met.':
-        !status.schoolFeeSatisfied?'School fee must be paid before proceeding.':'Nenda kwa Mhasibu / Finance.'
+        !status.schoolFeeSatisfied?'School fee must be paid before proceeding. Nenda kwa Mhasibu / Finance.':'Nenda kwa Mhasibu / Finance.'
     }});
   }catch(error){next(error);}
 });
@@ -224,7 +224,7 @@ academicRouter.post('/exam-numbers',requireAuth,requirePermission('academic.exam
     if(!status){await client.query('ROLLBACK');return res.status(404).json({error:'SEMESTER_ENROLLMENT_NOT_FOUND'});}
     const overrides=await getOverrides(client,actor.institutionId,parsed.data.studentId,parsed.data.academicYear,parsed.data.semesterNumber);
     if(!status.schoolFeeSatisfied){
-      await client.query('ROLLBACK');return res.status(402).json({error:'SCHOOL_FEE_PAYMENT_REQUIRED',message:'School fee must be paid before proceeding.'});
+      await client.query('ROLLBACK');return res.status(402).json({error:'SCHOOL_FEE_PAYMENT_REQUIRED',message:'School fee must be paid before proceeding. Nenda kwa Mhasibu / Finance.'});
     }
     if(!status.paidInFull&&!overrides.examNumber){
       await client.query('ROLLBACK');return res.status(402).json({error:'FINANCE_CLEARANCE_REQUIRED',message:'Nenda kwa Mhasibu / Finance.'});
