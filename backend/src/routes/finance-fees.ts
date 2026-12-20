@@ -301,8 +301,10 @@ financeFeesRouter.post('/programme-plans', requireAuth, requirePermission('finan
   if (!parsed.success) return res.status(400).json({ error: 'INVALID_PROGRAMME_FEE_PLAN' });
   const actor = req.session.user!;
   if (!await requireFinanceDepartment(req, res)) return;
+  const client = await pool.connect();
   try {
-    const result = await pool.query(
+    await client.query('BEGIN');
+    const result = await client.query(
       `INSERT INTO fee_programme_plans
        (institution_id,programme_name,cohort_year,academic_year,total_tuition,school_fee_per_semester,created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -312,7 +314,7 @@ financeFeesRouter.post('/programme-plans', requireAuth, requirePermission('finan
        parsed.data.totalTuition,parsed.data.schoolFeePerSemester,actor.id]
     );
     const plan = result.rows[0];
-    await pool.query(
+    await client.query(
       `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
        VALUES($1,$2,'finance.programme_fee_plan.created','fee_programme_plan',$3,$4::jsonb)`,
       [actor.institutionId,actor.id,plan.id,JSON.stringify({
@@ -321,18 +323,19 @@ financeFeesRouter.post('/programme-plans', requireAuth, requirePermission('finan
         instalmentPercentages:[50,30,20]
       })]
     );
+    await client.query('COMMIT');
     res.status(201).json({ plan: {
       id:plan.id,programmeName:plan.programme_name,cohortYear:Number(plan.cohort_year),
       academicYear:plan.academic_year,totalTuition:plan.total_tuition,
       schoolFeePerSemester:plan.school_fee_per_semester,status:plan.status,createdAt:plan.created_at
     }});
   } catch(error:any) {
+    await client.query('ROLLBACK').catch(() => undefined);
     if(error.code==='23505'&&error.constraint==='fee_programme_plans_identity_unique')
       return res.status(409).json({error:'PROGRAMME_FEE_PLAN_ALREADY_EXISTS'});
     next(error);
-  }
+  } finally { client.release(); }
 });
-
 financeFeesRouter.patch('/programme-plans/:id', requireAuth, requirePermission('finance.fees.manage'), async (req, res, next) => {
   const id=z.string().uuid().safeParse(req.params.id), parsed=programmePlanSchema.pick({
     totalTuition:true,schoolFeePerSemester:true
