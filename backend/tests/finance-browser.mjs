@@ -266,13 +266,7 @@ try {
 
   const adminContext = await browser.newContext();
   const adminPage = await adminContext.newPage();
-  await adminPage.route('**/api/**', async route => {
-    const request = route.request();
-    const parsed = new URL(request.url());
-    const response = await route.fetch({ url: apiOrigin + parsed.pathname + parsed.search });
-    await route.fulfill({ response });
-  });
-  await adminPage.goto(webOrigin);
+  await adminPage.goto(apiOrigin);
   await adminPage.locator('#loginUsername').fill('system.admin.browser');
   await adminPage.locator('#loginPassword').fill(password);
   await adminPage.locator('#enterBtn').click();
@@ -287,13 +281,7 @@ try {
 
   const hodContext = await browser.newContext();
   const hodPage = await hodContext.newPage();
-  await hodPage.route('**/api/**', async route => {
-    const request = route.request();
-    const parsed = new URL(request.url());
-    const response = await route.fetch({ url: apiOrigin + parsed.pathname + parsed.search });
-    await route.fulfill({ response });
-  });
-  await hodPage.goto(webOrigin);
+  await hodPage.goto(apiOrigin);
   await hodPage.locator('#loginUsername').fill('finance.browser.hod');
   await hodPage.locator('#loginPassword').fill(password);
   await hodPage.locator('#enterBtn').click();
@@ -350,13 +338,7 @@ try {
   // Browser-level forced password rotation: the new hire cannot access modules until changing the temporary password.
   const newHireContext = await browser.newContext();
   const newHirePage = await newHireContext.newPage();
-  await newHirePage.route('**/api/**', async route => {
-    const request = route.request();
-    const parsed = new URL(request.url());
-    const response = await route.fetch({ url: apiOrigin + parsed.pathname + parsed.search });
-    await route.fulfill({ response });
-  });
-  await newHirePage.goto(webOrigin);
+  await newHirePage.goto(apiOrigin);
   await newHirePage.locator('#loginUsername').fill('finance.browser.newhire');
   await newHirePage.locator('#loginPassword').fill(password);
   await newHirePage.locator('#enterBtn').click();
