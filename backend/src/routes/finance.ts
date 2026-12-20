@@ -73,7 +73,7 @@ financeRouter.get('/students', requireAuth, requirePermission('finance.payments.
     if (!departmentIds) return;
     const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
     const result = await pool.query(
-      `SELECT s.id, s.registration_number, s.first_name, s.middle_name, s.last_name,
+      `SELECT s.id, s.nemahai_student_id, s.nactvet_number, s.registration_number, s.first_name, s.middle_name, s.last_name,
               p.campus_name, p.programme_name, p.cohort_year
        FROM student_records s
        LEFT JOIN student_placements p
@@ -82,6 +82,8 @@ financeRouter.get('/students', requireAuth, requirePermission('finance.payments.
        WHERE s.institution_id = $1
          AND s.student_status <> 'withdrawn'
          AND ($2::text = '' OR s.registration_number ILIKE '%' || $2 || '%'
+              OR s.nemahai_student_id ILIKE '%' || $2 || '%'
+              OR COALESCE(s.nactvet_number,'') ILIKE '%' || $2 || '%'
               OR s.first_name ILIKE '%' || $2 || '%'
               OR COALESCE(s.middle_name, '') ILIKE '%' || $2 || '%'
               OR s.last_name ILIKE '%' || $2 || '%')
@@ -91,6 +93,8 @@ financeRouter.get('/students', requireAuth, requirePermission('finance.payments.
     );
     res.json({ students: result.rows.map((row) => ({
       id: row.id,
+      studentId: row.nemahai_student_id,
+      nactvetNumber: row.nactvet_number,
       registrationNumber: row.registration_number,
       fullName: [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' '),
       campusName: row.campus_name,
