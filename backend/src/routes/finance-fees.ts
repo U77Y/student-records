@@ -227,13 +227,18 @@ financeFeesRouter.post('/adjustments', requireAuth, requirePermission('finance.f
   if (!parsed.success) return res.status(400).json({ error: 'INVALID_FEE_ADJUSTMENT_INPUT' });
   const actor = req.session.user!;
   if (!await requireFinanceDepartment(req, res)) return;
+  const client = await pool.connect();
   try {
-    const student = await pool.query(
-      'SELECT 1 FROM student_records WHERE id = $1 AND institution_id = $2',
+    await client.query('BEGIN');
+    const student = await client.query(
+      'SELECT 1 FROM student_records WHERE id = $1 AND institution_id = $2 FOR UPDATE',
       [parsed.data.studentId, actor.institutionId]
     );
-    if (!student.rowCount) return res.status(404).json({ error: 'STUDENT_NOT_FOUND' });
-    const result = await pool.query(
+    if (!student.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'STUDENT_NOT_FOUND' });
+    }
+    const result = await client.query(
       `INSERT INTO student_fee_adjustments
          (institution_id, student_id, adjustment_type, amount, reason, reference, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7)
@@ -242,7 +247,7 @@ financeFeesRouter.post('/adjustments', requireAuth, requirePermission('finance.f
        parsed.data.amount, parsed.data.reason, parsed.data.reference || null, actor.id]
     );
     const adjustment = result.rows[0];
-    await pool.query(
+    await client.query(
       `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
        VALUES ($1,$2,'finance.fee_adjustment.created','student_fee_adjustment',$3,$4::jsonb)`,
       [actor.institutionId, actor.id, adjustment.id, JSON.stringify({
@@ -250,14 +255,17 @@ financeFeesRouter.post('/adjustments', requireAuth, requirePermission('finance.f
         amount: adjustment.amount, reason: adjustment.reason
       })]
     );
+    await client.query('COMMIT');
     res.status(201).json({ adjustment: {
       id: adjustment.id, studentId: adjustment.student_id, adjustmentType: adjustment.adjustment_type,
       amount: adjustment.amount, reason: adjustment.reason, reference: adjustment.reference,
       createdAt: adjustment.created_at
     } });
-  } catch (error) { next(error); }
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    next(error);
+  } finally { client.release(); }
 });
-
 const programmePlanSchema = z.object({
   programmeName: z.string().trim().min(2).max(180),
   cohortYear: z.number().int().min(2000).max(2200),
