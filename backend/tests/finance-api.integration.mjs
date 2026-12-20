@@ -462,7 +462,7 @@ try {
 
   const missingRegistryStudent = await request('/api/finance/payments', {
     method: 'POST', cookie: staffCookie,
-    body: { studentId: '00000000-0000-4000-8000-000000000001', amount: 1000, paymentMethod: 'cash', paymentDate: '2026-12-18' }
+    body: { studentId: '00000000-0000-4000-8000-000000000001', payerName: 'Test payer', amount: 1000, paymentMethod: 'cash', paymentDate: '2026-12-18' }
   });
   assert.equal(missingRegistryStudent.response.status, 404, 'Finance must reject a student ID not present in the institution Registry');
 
@@ -471,6 +471,7 @@ try {
     cookie: staffCookie,
     body: {
       studentId,
+      payerName: 'Integration Test Payer',
       amount: 250000,
       paymentMethod: 'bank',
       paymentReference: 'BANK-TEST-REF-001',
@@ -487,6 +488,7 @@ try {
     cookie: staffCookie,
     body: {
       studentId,
+      payerName: 'Integration Test Payer',
       amount: 125.678,
       paymentMethod: 'cash',
       paymentDate: '2026-12-18'
@@ -499,6 +501,7 @@ try {
     cookie: staffCookie,
     body: {
       studentId,
+      payerName: 'Integration Test Payer',
       amount: 100000,
       paymentMethod: 'bank',
       paymentReference: 'BANK-TEST-REF-001',
@@ -569,6 +572,7 @@ try {
     cookie: hodCookie,
     body: {
       studentId,
+      payerName: 'Integration Test Payer',
       amount: 50000,
       paymentMethod: 'cash',
       paymentDate: '2026-12-18'
@@ -587,6 +591,7 @@ try {
     cookie: staffCookie,
     body: {
       studentId,
+      payerName: 'Integration Test Payer',
       amount: 75000,
       paymentMethod: 'cash',
       paymentDate: '2026-12-18'
@@ -623,6 +628,7 @@ try {
     cookie: staffCookie,
     body: {
       studentId,
+      payerName: 'Integration Test Payer',
       amount: 75000,
       paymentMethod: 'mobile_money',
       paymentReference: 'MOBILE-TEST-REF-003',
