@@ -628,6 +628,22 @@ try {
       totalTuition:1000000,schoolFeePerSemester:100000}
   });
   assert.equal(plan.response.status,201,`Programme fee plan creation failed: ${JSON.stringify(plan.data)}`);
+  const skippedSemesterStudentId = (await pool.query(
+    `INSERT INTO student_records(institution_id,registration_number,first_name,last_name,created_by,updated_by)
+     VALUES($1,'NEM-SKIP-001','Skipped','Semester',$2,$2) RETURNING id`,
+    [fixtures.institution,fixtures.staffId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO student_placements(institution_id,student_id,campus_name,programme_name,cohort_year,created_by)
+     VALUES($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
+    [fixtures.institution,skippedSemesterStudentId,fixtures.staffId]
+  );
+  const skippedSemester = await request('/api/academic/enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{studentId:skippedSemesterStudentId,academicYear:'2026/2027',semesterNumber:2,yearOfStudy:1}
+  });
+  assert.equal(skippedSemester.response.status,409,
+    'Students cannot skip Semester 1 and avoid its 50% tuition installment by entering directly in Semester 2');
   const enrollment1 = await request('/api/academic/enrollments',{
     method:'POST',cookie:hodCookie,
     body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1,yearOfStudy:1,dueDate:'2027-01-15'}
