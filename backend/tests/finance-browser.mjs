@@ -308,12 +308,12 @@ try {
   await hodPage.locator('input[name="programmeName"]').fill('Diploma in Nursing');
   await hodPage.locator('input[name="cohortYear"]').fill('2026');
   await hodPage.locator('input[name="academicYear"]').fill('2026/2027');
-  await hodPage.locator('input[name="feeCode"]').fill('TUITION');
-  await hodPage.locator('input[name="feeName"]').fill('Tuition fee');
+  await hodPage.locator('input[name="feeCode"]').fill('REGISTRATION');
+  await hodPage.locator('input[name="feeName"]').fill('Registration fee');
   await hodPage.locator('input[name="amount"]').fill('1800000');
   await hodPage.locator('input[name="dueDate"]').fill('2027-01-31');
   await hodPage.locator('.modal form button').click();
-  await hodPage.locator('#financeFeeSchedules').getByText('Tuition fee').waitFor();
+  await hodPage.locator('#financeFeeSchedules').getByText('Registration fee').waitFor();
   await hodPage.locator('#feeAssessStudent').click();
   await hodPage.locator('.modal select[name="studentId"]').selectOption(studentId);
   await hodPage.locator('.modal form button').click();
