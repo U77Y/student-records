@@ -905,6 +905,34 @@ try {
     method:'POST',cookie:hodCookie,body:{decision:'verified',reviewNote:'Mandatory school fee received'}
   });
   assert.equal(exceptionSchoolVerified.response.status,200);
+  const exceptionCourse = await request('/api/academic/courses',{
+    method:'POST',cookie:hodCookie,
+    body:{courseCode:'NUR102',courseName:'Clinical Skills',programmeName:'Diploma in Nursing',
+      yearOfStudy:1,semesterNumber:1,creditUnits:4}
+  });
+  assert.equal(exceptionCourse.response.status,201);
+  const exceptionOffering = await request('/api/academic/offerings',{
+    method:'POST',cookie:hodCookie,
+    body:{courseId:exceptionCourse.data.course.id,academicYear:'2026/2027',semesterNumber:1,yearOfStudy:1}
+  });
+  assert.equal(exceptionOffering.response.status,201);
+  const exceptionCourseEnrollment = await request('/api/academic/course-enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{semesterEnrollmentId:exceptionEnrollment.data.enrollment.id,offeringId:exceptionOffering.data.offering.id}
+  });
+  assert.equal(exceptionCourseEnrollment.response.status,201);
+  const exceptionFinalExam = await request('/api/academic/offerings/'+exceptionOffering.data.offering.id+'/assessments',{
+    method:'POST',cookie:hodCookie,
+    body:{componentCode:'FINAL',componentName:'Final Examination',componentType:'final_exam',maxScore:100,weightPercent:100}
+  });
+  assert.equal(exceptionFinalExam.response.status,201);
+  const examMarkWithoutOverride = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:exceptionCourseEnrollment.data.courseEnrollment.id,
+      componentId:exceptionFinalExam.data.assessment.id,score:60,reason:'Attempt before finance exam eligibility approval'}
+  });
+  assert.equal(examMarkWithoutOverride.response.status,402,
+    'Final examination marks must be blocked until full financial clearance or Finance exam-eligibility override');
   const numberOverride = await request('/api/finance/fees/overrides',{
     method:'POST',cookie:hodCookie,
     body:{studentId:exceptionStudentId,academicYear:'2026/2027',semesterNumber:1,
@@ -928,6 +956,13 @@ try {
   const exceptionEligibility = await request('/api/academic/eligibility?studentId='+exceptionStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
   assert.equal(exceptionEligibility.data.eligibility.eligibleToSitExam,true);
   assert.equal(exceptionEligibility.data.eligibility.eligibleToPrintSlip,false);
+  const examMarkWithOverride = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:exceptionCourseEnrollment.data.courseEnrollment.id,
+      componentId:exceptionFinalExam.data.assessment.id,score:60,reason:'Finance exam eligibility exception approved'}
+  });
+  assert.equal(examMarkWithOverride.response.status,200,
+    'Finance exam-eligibility override must allow examination mark entry without removing the mandatory school-fee rule');
 
   const history = await request(`/api/finance/payments/${paymentId}/events`, { cookie: hodCookie });
   assert.equal(history.response.status, 200);
