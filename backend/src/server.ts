@@ -10,6 +10,7 @@ import { authRouter } from './routes/auth';
 import { departmentsRouter } from './routes/departments';
 import { usersRouter } from './routes/users';
 import { financeRouter } from './routes/finance';
+import { studentsRouter } from './routes/students';
 
 const app = express();
 const PgSession = connectPgSimple(session);
@@ -93,6 +94,7 @@ app.use('/api/auth', authRouter);
 app.use('/api/departments', departmentsRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/finance', financeRouter);
+app.use('/api/students', studentsRouter);
 
 app.use((_req, res) => res.status(404).json({ error: 'NOT_FOUND' }));
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
