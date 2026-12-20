@@ -64,6 +64,7 @@ These documents collect institutional decisions before additional workflows are 
 - [Institutional Governance, Project Management & Requirements Traceability discovery checklist](docs/NEMAHAI_INSTITUTIONAL_GOVERNANCE_PROJECT_REQUIREMENTS_TRACEABILITY_DISCOVERY_CHECKLIST.md)
 - [Backup and restore runbook draft](backend/docs/backup-and-restore.md)
 - [Backup, Restore & Disaster Recovery Strategy](docs/NEMAHAI_BACKUP_RESTORE_DISASTER_RECOVERY_STRATEGY.md)
+- [Monitoring, Logging, Audit & Observability Strategy](docs/NEMAHAI_MONITORING_LOGGING_AUDIT_OBSERVABILITY_STRATEGY.md)
 - [Business Process Mapping & Workflow Specifications discovery checklist](docs/NEMAHAI_BUSINESS_PROCESS_MAPPING_WORKFLOW_SPECIFICATIONS_DISCOVERY_CHECKLIST.md)
 
 ## Important limitations — NOT production-ready
