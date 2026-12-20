@@ -322,3 +322,29 @@ academicRouter.post('/exam-numbers/:id/print',requireAuth,requirePermission('aca
   }catch(error){await client.query('ROLLBACK').catch(()=>undefined);next(error);}
   finally{client.release();}
 });
+
+academicRouter.get('/students',requireAuth,requirePermission('academic.exam.read'),async(req,res,next)=>{
+  try{
+    const actor=req.session.user!;
+    const query=typeof req.query.q==='string'?req.query.q.trim().slice(0,100):'';
+    const result=await pool.query(
+      `SELECT s.id,s.nemahai_student_id,s.registration_number,s.nactvet_number,
+              s.first_name,s.middle_name,s.last_name,p.programme_name,p.cohort_year,p.campus_name
+       FROM student_records s
+       LEFT JOIN student_placements p ON p.student_id=s.id AND p.institution_id=s.institution_id AND p.effective_to IS NULL
+       WHERE s.institution_id=$1 AND s.student_status='enrolled'
+         AND ($2::text='' OR s.nemahai_student_id ILIKE '%'||$2||'%'
+           OR s.registration_number ILIKE '%'||$2||'%'
+           OR COALESCE(s.nactvet_number,'') ILIKE '%'||$2||'%'
+           OR s.first_name ILIKE '%'||$2||'%' OR s.last_name ILIKE '%'||$2||'%')
+       ORDER BY s.registration_number LIMIT 100`,
+      [actor.institutionId,query]
+    );
+    res.json({students:result.rows.map((row:any)=>({
+      id:row.id,studentId:row.nemahai_student_id,registrationNumber:row.registration_number,
+      nactvetNumber:row.nactvet_number,fullName:[row.first_name,row.middle_name,row.last_name].filter(Boolean).join(' '),
+      programmeName:row.programme_name,cohortYear:row.cohort_year===null?null:Number(row.cohort_year),
+      campusName:row.campus_name
+    }))});
+  }catch(error){next(error);}
+});
