@@ -106,7 +106,19 @@ async function main() {
       ['academic.enrollment.manage', 'Register students into academic semesters'],
       ['academic.exam.issue', 'Issue student examination numbers'],
       ['academic.exam.print', 'Print eligible student examination slips'],
-      ['academic.exam.read', 'View academic semester and examination eligibility records']
+      ['academic.exam.read', 'View academic semester and examination eligibility records'],
+      ['academic.courses.manage', 'Manage academic course catalogue and offerings'],
+      ['academic.marks.manage', 'Enter and correct student assessment marks'],
+      ['academic.grading.manage', 'Configure institutional grading scale'],
+      ['academic.results.read', 'View academic results and transcripts'],
+      ['academic.results.publish', 'Approve and publish immutable academic results'],
+      ['certificates.templates.manage', 'Configure required certificate clearance offices'],
+      ['certificates.requests.create', 'Create certificate and transcript requests'],
+      ['certificates.requests.read', 'View certificate request and clearance status'],
+      ['certificates.clearance.review', 'Review clearance assigned to the user department'],
+      ['certificates.requests.approve', 'Approve internally cleared certificate requests'],
+      ['certificates.requests.submit', 'Record submission to NACTVET'],
+      ['certificates.external.verify', 'Record externally confirmed NACTVET status']
     ];
     for (const [code, description] of permissions) {
       await client.query(
@@ -118,13 +130,13 @@ async function main() {
       `INSERT INTO role_permissions (role_id, permission_id)
        SELECT $1, id FROM permissions WHERE code = ANY($2::text[])
        ON CONFLICT DO NOTHING`,
-      [roleId, ['departments.read', 'departments.create', 'admins.create', 'admins.read', 'password_reset.request', 'password_reset.review_admin', 'accounts.status.manage_admin', 'audit.logs.read_all', 'sessions.manage_admin', 'mfa.reset.review_admin', 'students.read', 'students.create', 'students.update', 'students.portal.manage', 'finance.payments.read', 'finance.payments.create', 'finance.payments.review', 'finance.fees.read', 'finance.fees.manage', 'finance.fees.adjust', 'finance.fees.override', 'academic.enrollment.manage', 'academic.exam.issue', 'academic.exam.print', 'academic.exam.read']]
+      [roleId, ['departments.read', 'departments.create', 'admins.create', 'admins.read', 'password_reset.request', 'password_reset.review_admin', 'accounts.status.manage_admin', 'audit.logs.read_all', 'sessions.manage_admin', 'mfa.reset.review_admin', 'students.read', 'students.create', 'students.update', 'students.portal.manage', 'finance.payments.read', 'finance.payments.create', 'finance.payments.review', 'finance.fees.read', 'finance.fees.manage', 'finance.fees.adjust', 'finance.fees.override', 'academic.enrollment.manage', 'academic.exam.issue', 'academic.exam.print', 'academic.exam.read', 'academic.courses.manage', 'academic.marks.manage', 'academic.grading.manage', 'academic.results.read', 'academic.results.publish', 'certificates.templates.manage', 'certificates.requests.create', 'certificates.requests.read', 'certificates.clearance.review', 'certificates.requests.approve', 'certificates.requests.submit', 'certificates.external.verify']]
     );
     const roleDefinitions = [
-      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.read', 'staff.create', 'staff_requests.read', 'staff_requests.review', 'password_reset.request', 'password_reset.review_staff', 'accounts.status.manage_staff', 'audit.logs.read_staff', 'sessions.manage_staff', 'mfa.reset.review_staff', 'students.read', 'students.create', 'students.update', 'students.portal.manage', 'finance.payments.read', 'finance.fees.read', 'academic.enrollment.manage', 'academic.exam.issue', 'academic.exam.print', 'academic.exam.read'] },
-      { code: 'hod', name: 'Head of Department', description: 'Department-scoped head of department', permissions: ['departments.read', 'staff.request', 'password_reset.request', 'finance.payments.read', 'finance.payments.create', 'finance.payments.review', 'finance.fees.read', 'finance.fees.manage', 'finance.fees.adjust', 'finance.fees.override', 'academic.enrollment.manage', 'academic.exam.issue', 'academic.exam.print', 'academic.exam.read'] },
+      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.read', 'staff.create', 'staff_requests.read', 'staff_requests.review', 'password_reset.request', 'password_reset.review_staff', 'accounts.status.manage_staff', 'audit.logs.read_staff', 'sessions.manage_staff', 'mfa.reset.review_staff', 'students.read', 'students.create', 'students.update', 'students.portal.manage', 'finance.payments.read', 'finance.fees.read', 'academic.enrollment.manage', 'academic.exam.issue', 'academic.exam.print', 'academic.exam.read', 'academic.courses.manage', 'academic.marks.manage', 'academic.grading.manage', 'academic.results.read', 'academic.results.publish', 'certificates.templates.manage', 'certificates.requests.create', 'certificates.requests.read', 'certificates.clearance.review', 'certificates.requests.approve', 'certificates.requests.submit', 'certificates.external.verify'] },
+      { code: 'hod', name: 'Head of Department', description: 'Department-scoped head of department', permissions: ['departments.read', 'staff.request', 'password_reset.request', 'finance.payments.read', 'finance.payments.create', 'finance.payments.review', 'finance.fees.read', 'finance.fees.manage', 'finance.fees.adjust', 'finance.fees.override', 'academic.enrollment.manage', 'academic.exam.issue', 'academic.exam.print', 'academic.exam.read', 'academic.courses.manage', 'academic.marks.manage', 'academic.grading.manage', 'academic.results.read', 'academic.results.publish', 'certificates.templates.manage', 'certificates.requests.create', 'certificates.requests.read', 'certificates.clearance.review', 'certificates.requests.approve', 'certificates.requests.submit', 'certificates.external.verify'] },
       { code: 'staff', name: 'Staff', description: 'Institution staff account', permissions: ['departments.read', 'password_reset.request', 'finance.payments.read', 'finance.payments.create', 'finance.fees.read', 'academic.exam.read'] },
-      { code: 'student', name: 'Student', description: 'Student self-service portal account', permissions: ['student.portal.access'] }
+      { code: 'student', name: 'Student', description: 'Student self-service portal account', permissions: ['student.portal.access', 'academic.results.read', 'certificates.requests.create', 'certificates.requests.read'] }
     ];
     for (const role of roleDefinitions) {
       await client.query(
