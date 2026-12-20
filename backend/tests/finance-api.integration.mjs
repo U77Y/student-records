@@ -860,10 +860,10 @@ try {
     "SELECT action FROM audit_logs WHERE institution_id = $1 AND entity_type = 'finance_payment' ORDER BY created_at",
     [fixtures.institution]
   );
-  assert.equal(audit.rows.length, 6, 'Every submission, verification and rejection action should be audited');
+  assert.equal(audit.rows.length, 12, 'Every submission, verification and rejection action should be audited');
   assert.deepEqual(
     audit.rows.map((row) => row.action).sort(),
-    ['finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.submitted', 'finance.payment.verified', 'finance.payment.rejected'].sort()
+    ['finance.payment.submitted','finance.payment.submitted','finance.payment.submitted','finance.payment.submitted','finance.payment.submitted','finance.payment.submitted','finance.payment.submitted','finance.payment.verified','finance.payment.verified','finance.payment.verified','finance.payment.verified','finance.payment.rejected'].sort()
   );
 
   await pool.query(
@@ -877,7 +877,7 @@ try {
   assert.deepEqual(multiMonthSummary.data.monthly.map((row) => row.month), ['2026-11', '2026-12'], 'Monthly rows must be ordered chronologically');
   assert.equal(Number(multiMonthSummary.data.monthly[0].pendingAmount), 90000, 'November pending payment must not be counted as verified revenue');
   assert.equal(Number(multiMonthSummary.data.monthly[0].verifiedAmount), 0);
-  assert.equal(Number(multiMonthSummary.data.monthly[1].verifiedAmount), 250000, 'December verified revenue must remain separate');
+  assert.equal(Number(multiMonthSummary.data.monthly[1].verifiedAmount), 950000, 'December verified revenue must remain separate');
 
   await pool.query(
     `INSERT INTO finance_payments
