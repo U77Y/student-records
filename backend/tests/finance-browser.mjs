@@ -318,6 +318,8 @@ try {
   await hodPage.locator('#feeAssessStudent').click();
   await hodPage.locator('.modal select[name="studentId"]').selectOption(studentId);
   await hodPage.locator('.modal form button').click();
+  await hodPage.locator('.modal select[name="feeScheduleId"]').selectOption({ index: 0 });
+  await hodPage.locator('.modal form button').click();
   await hodPage.locator('#financeFeeBalances').getByText('BROWSER-STUDENT-001').waitFor();
   assert.ok((await hodPage.locator('#financeFeeBalances').innerText()).includes('1,800,000'),
     'Fee assessment should appear in the student balance workspace');
