@@ -565,6 +565,11 @@ academicRouter.post('/marks',requireAuth,requirePermission('academic.marks.manag
         await client.query('ROLLBACK');return res.status(402).json({error:'EXAM_ELIGIBILITY_REQUIRED',message:'Student is not financially eligible to sit the examination. Nenda kwa Mhasibu / Finance.'});
       }
     }
+    const published=await client.query(
+      'SELECT 1 FROM academic_course_results WHERE institution_id=$1 AND course_enrollment_id=$2',
+      [actor.institutionId,t.id]
+    );
+    if(published.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'PUBLISHED_RESULT_IS_IMMUTABLE'});}
     const existing=await client.query(
       'SELECT id,score::text FROM academic_marks WHERE institution_id=$1 AND course_enrollment_id=$2 AND component_id=$3 FOR UPDATE',
       [actor.institutionId,t.id,parsed.data.componentId]
