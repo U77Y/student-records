@@ -167,6 +167,7 @@ try {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           studentId,
+          payerName: 'Bulk Test Payer',
           amount: 50000 + index,
           paymentMethod: 'cash',
           paymentDate: '2026-12-18'
