@@ -168,7 +168,7 @@ try {
   assert.equal(created.response.status, 201, `Student registration failed: ${JSON.stringify(created.data)}`);
   const studentId = created.data.student.id;
   assert.equal(created.data.student.registrationNumber, 'NEM-REG-001');
-  assert.match(created.data.student.studentId, /^NEM-\\d{4}-\\d{6}$/);
+  assert.match(created.data.student.studentId, /^NEM-\d{4}-\d{6}$/);
   assert.equal(created.data.student.nactvetNumber, null, 'NACTVET number must be optional at admission');
   assert.equal(created.data.student.campusName, 'Main Campus');
 
