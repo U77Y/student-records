@@ -162,6 +162,21 @@ BEGIN
   IF to_regclass('public.idx_finance_payments_student_id') IS NULL THEN
     RAISE EXCEPTION 'Finance Student Registry lookup index was not created';
   END IF;
+  IF to_regclass('public.fee_schedules') IS NULL
+     OR to_regclass('public.student_fee_assessments') IS NULL
+     OR to_regclass('public.student_fee_adjustments') IS NULL
+     OR to_regclass('public.student_fee_balances') IS NULL THEN
+    RAISE EXCEPTION 'Fee schedule, assessment, adjustment or balance view is missing';
+  END IF;
+  IF (SELECT COUNT(*) FROM pg_trigger
+      WHERE tgname IN ('student_fee_assessments_no_update_delete','student_fee_adjustments_no_update_delete')
+        AND NOT tgisinternal) <> 2 THEN
+    RAISE EXCEPTION 'Student fee assessments and adjustments must be append-only';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions
+      WHERE code IN ('finance.fees.read','finance.fees.manage','finance.fees.adjust')) <> 3 THEN
+    RAISE EXCEPTION 'Finance fee permissions were not seeded';
+  END IF;
   IF (SELECT COUNT(*) FROM pg_constraint
       WHERE conname IN (
         'roles_id_institution_unique',
