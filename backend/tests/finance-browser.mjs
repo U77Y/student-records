@@ -302,6 +302,23 @@ try {
   await hodPage.locator('#enterBtn').click();
   await hodPage.locator('#rolePill').filter({ hasText: 'HOD' }).waitFor();
   await hodPage.locator('[data-page="finance"]').click();
+  await hodPage.locator('#financeFeeSchedules').waitFor();
+  await hodPage.locator('#feeScheduleAdd').click();
+  await hodPage.locator('input[name="programmeName"]').fill('Diploma in Nursing');
+  await hodPage.locator('input[name="cohortYear"]').fill('2026');
+  await hodPage.locator('input[name="academicYear"]').fill('2026/2027');
+  await hodPage.locator('input[name="feeCode"]').fill('TUITION');
+  await hodPage.locator('input[name="feeName"]').fill('Tuition fee');
+  await hodPage.locator('input[name="amount"]').fill('1800000');
+  await hodPage.locator('input[name="dueDate"]').fill('2027-01-31');
+  await hodPage.locator('.modal form button').click();
+  await hodPage.locator('#financeFeeSchedules').getByText('Tuition fee').waitFor();
+  await hodPage.locator('#feeAssessStudent').click();
+  await hodPage.locator('.modal select[name="studentId"]').selectOption(studentId);
+  await hodPage.locator('.modal form button').click();
+  await hodPage.locator('#financeFeeBalances').getByText('BROWSER-STUDENT-001').waitFor();
+  assert.ok((await hodPage.locator('#financeFeeBalances').innerText()).includes('1,800,000'),
+    'Fee assessment should appear in the student balance workspace');
   await hodPage.locator('#financeSearch').fill('BROWSER-REF-001');
   await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
   await hodPage.locator('tr').filter({ hasText: 'BROWSER-REF-001' }).locator('[data-finance-review]').click();
