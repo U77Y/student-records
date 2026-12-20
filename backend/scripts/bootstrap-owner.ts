@@ -93,7 +93,18 @@ async function main() {
       ['mfa.reset.review_admin', 'Review MFA recovery requests for administrator accounts'],
       ['students.read', 'View institution student registry records'],
       ['students.create', 'Register students in the institution registry'],
-      ['students.update', 'Update student identity and placement records']
+      ['students.update', 'Update student identity and placement records'],
+      ['finance.payments.read', 'View institution finance payment records'],
+      ['finance.payments.create', 'Record student payments for Finance review'],
+      ['finance.payments.review', 'Verify or reject submitted student payments'],
+      ['finance.fees.read', 'View institution fee plans, schedules and student balances'],
+      ['finance.fees.manage', 'Configure tuition plans, ancillary fees and semester assessments'],
+      ['finance.fees.adjust', 'Record audited student fee debit and credit adjustments'],
+      ['finance.fees.override', 'Approve audited exam-number and exam-eligibility exceptions'],
+      ['academic.enrollment.manage', 'Register students into academic semesters'],
+      ['academic.exam.issue', 'Issue student examination numbers'],
+      ['academic.exam.print', 'Print eligible student examination slips'],
+      ['academic.exam.read', 'View academic semester and examination eligibility records']
     ];
     for (const [code, description] of permissions) {
       await client.query(
@@ -105,12 +116,12 @@ async function main() {
       `INSERT INTO role_permissions (role_id, permission_id)
        SELECT $1, id FROM permissions WHERE code = ANY($2::text[])
        ON CONFLICT DO NOTHING`,
-      [roleId, ['departments.read', 'departments.create', 'admins.create', 'admins.read', 'password_reset.request', 'password_reset.review_admin', 'accounts.status.manage_admin', 'audit.logs.read_all', 'sessions.manage_admin', 'mfa.reset.review_admin', 'students.read', 'students.create', 'students.update']]
+      [roleId, ['departments.read', 'departments.create', 'admins.create', 'admins.read', 'password_reset.request', 'password_reset.review_admin', 'accounts.status.manage_admin', 'audit.logs.read_all', 'sessions.manage_admin', 'mfa.reset.review_admin', 'students.read', 'students.create', 'students.update', 'finance.payments.read', 'finance.payments.create', 'finance.payments.review', 'finance.fees.read', 'finance.fees.manage', 'finance.fees.adjust', 'finance.fees.override', 'academic.enrollment.manage', 'academic.exam.issue', 'academic.exam.print', 'academic.exam.read']]
     );
     const roleDefinitions = [
-      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.read', 'staff.create', 'staff_requests.read', 'staff_requests.review', 'password_reset.request', 'password_reset.review_staff', 'accounts.status.manage_staff', 'audit.logs.read_staff', 'sessions.manage_staff', 'mfa.reset.review_staff', 'students.read', 'students.create', 'students.update'] },
-      { code: 'hod', name: 'Head of Department', description: 'Department-scoped head of department', permissions: ['departments.read', 'staff.request', 'password_reset.request'] },
-      { code: 'staff', name: 'Staff', description: 'Institution staff account', permissions: ['departments.read', 'password_reset.request'] }
+      { code: 'admin', name: 'System Administrator', description: 'Institution system administrator', permissions: ['departments.read', 'departments.create', 'staff.read', 'staff.create', 'staff_requests.read', 'staff_requests.review', 'password_reset.request', 'password_reset.review_staff', 'accounts.status.manage_staff', 'audit.logs.read_staff', 'sessions.manage_staff', 'mfa.reset.review_staff', 'students.read', 'students.create', 'students.update', 'finance.payments.read', 'finance.fees.read', 'academic.enrollment.manage', 'academic.exam.issue', 'academic.exam.print', 'academic.exam.read'] },
+      { code: 'hod', name: 'Head of Department', description: 'Department-scoped head of department', permissions: ['departments.read', 'staff.request', 'password_reset.request', 'finance.payments.read', 'finance.payments.create', 'finance.payments.review', 'finance.fees.read', 'finance.fees.manage', 'finance.fees.adjust', 'finance.fees.override', 'academic.enrollment.manage', 'academic.exam.issue', 'academic.exam.print', 'academic.exam.read'] },
+      { code: 'staff', name: 'Staff', description: 'Institution staff account', permissions: ['departments.read', 'password_reset.request', 'finance.payments.read', 'finance.payments.create', 'finance.fees.read', 'academic.exam.read'] }
     ];
     for (const role of roleDefinitions) {
       await client.query(
