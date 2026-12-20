@@ -50,15 +50,15 @@ async function createIdentity(institutionId, username, fullName, roleCode, hash)
        SELECT $1,id FROM permissions
        WHERE code = ANY($2::text[])
        ON CONFLICT DO NOTHING`,
-      [role, ['students.read', 'students.create', 'students.update']]
+      [role, ['students.read', 'students.create', 'students.update', 'students.portal.manage']]
     );
   }
   return { userId: user, roleId: role };
 }
 
-async function login(username) {
+async function login(username, loginPassword = password) {
   const { response, data } = await request('/api/auth/login', {
-    method: 'POST', body: { username, password }
+    method: 'POST', body: { username, password: loginPassword }
   });
   assert.equal(response.status, 200, `Login failed for ${username}: ${JSON.stringify(data)}`);
   return response.headers.get('set-cookie').split(';', 1)[0];
@@ -78,9 +78,9 @@ async function waitForServer() {
 try {
   const requiredPermissions = await pool.query(
     "SELECT code FROM permissions WHERE code = ANY($1::text[])",
-    [['students.read', 'students.create', 'students.update']]
+    [['students.read', 'students.create', 'students.update', 'students.portal.manage', 'student.portal.access']]
   );
-  assert.equal(requiredPermissions.rows.length, 3, 'Student Registry permissions must be installed by migration 017');
+  assert.equal(requiredPermissions.rows.length, 5, 'Student Registry and portal permissions must be installed by migrations 017 and 022');
 
   const hash = await bcrypt.hash(password, 4);
   const institutionId = (await pool.query(
@@ -112,6 +112,15 @@ try {
   assert.equal(unauthenticated.response.status, 401, 'Registry must require authentication');
 
   const adminCookie = await login('student.registry.admin');
+  const studentRoleId = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1,'student','Student') RETURNING id",
+    [institutionId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO role_permissions (role_id, permission_id)
+     SELECT $1,id FROM permissions WHERE code='student.portal.access' ON CONFLICT DO NOTHING`,
+    [studentRoleId]
+  );
   const staffCookie = await login('student.registry.staff');
 
   const denied = await request('/api/students', { cookie: staffCookie });
@@ -166,6 +175,50 @@ try {
   });
   assert.equal(created.response.status, 201, `Student registration failed: ${JSON.stringify(created.data)}`);
   const studentId = created.data.student.id;
+  const portalAccount = await request('/api/students/'+studentId+'/portal-account', {
+    method:'POST',cookie:adminCookie,body:{}
+  });
+  assert.equal(portalAccount.response.status,201,`Student portal account creation failed: ${JSON.stringify(portalAccount.data)}`);
+  assert.equal(portalAccount.data.account.username,created.data.student.studentId,
+    'Student portal username must be the permanent NEMAHAI Student ID');
+  assert.equal(portalAccount.data.account.mustChangePassword,true);
+  assert.ok(portalAccount.data.temporaryPassword.length>=14);
+  const duplicatePortalAccount = await request('/api/students/'+studentId+'/portal-account', {
+    method:'POST',cookie:adminCookie,body:{}
+  });
+  assert.equal(duplicatePortalAccount.response.status,409,'A student must have only one linked portal account');
+  let studentCookie = await login(portalAccount.data.account.username,portalAccount.data.temporaryPassword);
+  const forcedPortalRead = await request('/api/student-portal/me',{cookie:studentCookie});
+  assert.equal(forcedPortalRead.response.status,403,'Temporary credentials must force a password change before portal access');
+  assert.equal(forcedPortalRead.data.error,'PASSWORD_CHANGE_REQUIRED');
+  const studentPasswordChange = await request('/api/auth/change-password',{
+    method:'POST',cookie:studentCookie,
+    body:{currentPassword:portalAccount.data.temporaryPassword,newPassword:'Portal-Student-Changed-2026!'}
+  });
+  assert.equal(studentPasswordChange.response.status,200);
+  const studentPortalMe = await request('/api/student-portal/me',{cookie:studentCookie});
+  assert.equal(studentPortalMe.response.status,200);
+  assert.equal(studentPortalMe.data.student.studentId,created.data.student.studentId);
+  const studentPortalSemesters = await request('/api/student-portal/semesters',{cookie:studentCookie});
+  assert.equal(studentPortalSemesters.response.status,200);
+  assert.deepEqual(studentPortalSemesters.data.semesters,[]);
+  const portalReset = await request('/api/students/'+studentId+'/portal-account/reset',{
+    method:'POST',cookie:adminCookie,body:{}
+  });
+  assert.equal(portalReset.response.status,200);
+  const revokedStudentSession = await request('/api/student-portal/me',{cookie:studentCookie});
+  assert.equal(revokedStudentSession.response.status,401,'Portal password reset must revoke existing student sessions');
+  studentCookie = await login(portalReset.data.account.username,portalReset.data.temporaryPassword);
+  const resetForcedRead = await request('/api/student-portal/me',{cookie:studentCookie});
+  assert.equal(resetForcedRead.response.status,403,'Reset credentials must force a new student password');
+  const portalAudit = await pool.query(
+    `SELECT action FROM audit_logs WHERE institution_id=$1 AND entity_type='student_portal_account'
+     AND entity_id=$2 ORDER BY id`,
+    [institutionId,portalAccount.data.account.id]
+  );
+  assert.deepEqual(portalAudit.rows.map(row=>row.action),[
+    'student.portal_account.created','student.portal_account.password_reset'
+  ]);
   assert.equal(created.data.student.registrationNumber, 'NEM-REG-001');
   assert.match(created.data.student.studentId, /^NEM-\d{4}-\d{6}$/);
   assert.equal(created.data.student.nactvetNumber, null, 'NACTVET number must be optional at admission');
