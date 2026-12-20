@@ -54,6 +54,7 @@ CREATE TABLE academic_semester_enrollments (
   year_of_study SMALLINT NOT NULL CHECK (year_of_study BETWEEN 1 AND 10),
   status VARCHAR(20) NOT NULL DEFAULT 'registered'
     CHECK (status IN ('registered','deferred','completed','withdrawn')),
+  due_date DATE,
   created_by UUID NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT academic_semester_enrollments_id_tenant_unique UNIQUE (id,institution_id),
@@ -80,6 +81,7 @@ CREATE TABLE student_semester_accounts (
   tuition_due NUMERIC(14,2) NOT NULL CHECK (tuition_due >= 0),
   school_fee_due NUMERIC(14,2) NOT NULL CHECK (school_fee_due >= 0),
   total_due NUMERIC(14,2) GENERATED ALWAYS AS (tuition_due + school_fee_due) STORED,
+  due_date DATE,
   created_by UUID NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT student_semester_accounts_id_tenant_unique UNIQUE (id,institution_id),
@@ -116,6 +118,7 @@ CREATE TABLE finance_fee_overrides (
   reason VARCHAR(500) NOT NULL CHECK (length(trim(reason)) >= 10),
   approved_by UUID NOT NULL,
   approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT finance_fee_overrides_id_tenant_unique UNIQUE (id,institution_id),
   CONSTRAINT finance_fee_overrides_student_tenant_fk
     FOREIGN KEY (student_id,institution_id) REFERENCES student_records(id,institution_id) ON DELETE RESTRICT,
   CONSTRAINT finance_fee_overrides_approver_tenant_fk
@@ -145,7 +148,8 @@ CREATE TABLE student_exam_numbers (
   exam_number VARCHAR(40) NOT NULL,
   issued_by UUID NOT NULL,
   issued_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-  override_id UUID REFERENCES finance_fee_overrides(id) ON DELETE RESTRICT,
+  override_id UUID,
+  CONSTRAINT student_exam_numbers_id_tenant_unique UNIQUE (id,institution_id),
   CONSTRAINT student_exam_numbers_identity_unique UNIQUE (institution_id,student_id,academic_year,semester_number),
   CONSTRAINT student_exam_numbers_number_unique UNIQUE (institution_id,exam_number),
   CONSTRAINT student_exam_numbers_student_tenant_fk
@@ -153,8 +157,20 @@ CREATE TABLE student_exam_numbers (
   CONSTRAINT student_exam_numbers_enrollment_tenant_fk
     FOREIGN KEY (enrollment_id,institution_id) REFERENCES academic_semester_enrollments(id,institution_id) ON DELETE RESTRICT,
   CONSTRAINT student_exam_numbers_issuer_tenant_fk
-    FOREIGN KEY (issued_by,institution_id) REFERENCES users(id,institution_id) ON DELETE RESTRICT
+    FOREIGN KEY (issued_by,institution_id) REFERENCES users(id,institution_id) ON DELETE RESTRICT,
+  CONSTRAINT student_exam_numbers_override_tenant_fk
+    FOREIGN KEY (override_id,institution_id) REFERENCES finance_fee_overrides(id,institution_id) ON DELETE RESTRICT
 );
+CREATE OR REPLACE FUNCTION prevent_student_exam_number_mutation()
+RETURNS trigger AS $
+BEGIN
+  RAISE EXCEPTION 'issued examination numbers are immutable';
+END;
+$ LANGUAGE plpgsql;
+CREATE TRIGGER student_exam_numbers_no_update_delete
+BEFORE UPDATE OR DELETE ON student_exam_numbers
+FOR EACH ROW EXECUTE FUNCTION prevent_student_exam_number_mutation();
+
 CREATE INDEX idx_student_exam_numbers_student
   ON student_exam_numbers(institution_id,student_id,academic_year,semester_number);
 
@@ -168,7 +184,9 @@ CREATE TABLE exam_slip_print_events (
   CONSTRAINT exam_slip_print_events_student_tenant_fk
     FOREIGN KEY (student_id,institution_id) REFERENCES student_records(id,institution_id) ON DELETE RESTRICT,
   CONSTRAINT exam_slip_print_events_printer_tenant_fk
-    FOREIGN KEY (printed_by,institution_id) REFERENCES users(id,institution_id) ON DELETE RESTRICT
+    FOREIGN KEY (printed_by,institution_id) REFERENCES users(id,institution_id) ON DELETE RESTRICT,
+  CONSTRAINT exam_slip_print_events_exam_tenant_fk
+    FOREIGN KEY (exam_number_id,institution_id) REFERENCES student_exam_numbers(id,institution_id) ON DELETE RESTRICT
 );
 CREATE INDEX idx_exam_slip_print_events_exam
   ON exam_slip_print_events(institution_id,exam_number_id,printed_at DESC);
