@@ -48,17 +48,28 @@ async function seed() {
     "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'owner', 'Institution Owner') RETURNING id",
     [institution]
   )).rows[0].id;
+  const studentRole = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'student', 'Student') RETURNING id",
+    [institution]
+  )).rows[0].id;
 
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create','mfa.reset.review_staff','mfa.reset.review_admin','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','finance.fees.override')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create','mfa.reset.review_staff','mfa.reset.review_admin','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','finance.fees.override','students.portal.manage','student.portal.access')"
   );
-  assert.equal(grants.rows.length, 23, 'Finance, semester, exam, password reset, account lifecycle, audit, session, provisioning and MFA permissions must exist after migrations');
+  assert.equal(grants.rows.length, 25, 'Finance, semester, exam, student portal, password reset, account lifecycle, audit, session, provisioning and MFA permissions must exist after migrations');
   for (const grant of grants.rows) {
     if (['finance.payments.read','finance.payments.create','finance.fees.read','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
     }
     if (['finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
+    }
+    if (grant.code === 'student.portal.access') {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [studentRole, grant.id]);
+    }
+    if (grant.code === 'students.portal.manage') {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRole, grant.id]);
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [ownerRole, grant.id]);
     }
     if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff','audit.logs.read_staff','sessions.manage_staff','staff.create','mfa.reset.review_staff'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRole, grant.id]);
@@ -106,6 +117,7 @@ async function seed() {
 
   return {
     institution,
+    studentRole,
     finance,
     foreignInstitution,
     foreignFinance,
@@ -420,6 +432,7 @@ try {
     'A user must not reuse a previously used password');
 
   const staffCookie = await login('finance.staff.test');
+  const adminCookie = await login('system.admin.test');
   const hodCookie = await login('finance.hod.test');
   const otherCookie = await login('ict.staff.test');
   const registryLookup = await request('/api/finance/students?q=NEM-TEST-001', { cookie: staffCookie });
@@ -638,6 +651,35 @@ try {
     method:'POST',cookie:hodCookie,body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1}
   });
   assert.equal(examNumber.response.status,201,`Exam number issuance failed: ${JSON.stringify(examNumber.data)}`);
+  const portalAccount = await request('/api/students/'+semesterStudentId+'/portal-account',{
+    method:'POST',cookie:adminCookie,body:{}
+  });
+  assert.equal(portalAccount.response.status,201,`Student portal provisioning failed: ${JSON.stringify(portalAccount.data)}`);
+  const studentCookie = await login(portalAccount.data.account.username,portalAccount.data.temporaryPassword);
+  const forcedStudentRead = await request('/api/student-portal/me',{cookie:studentCookie});
+  assert.equal(forcedStudentRead.response.status,403);
+  const changedStudentPassword = await request('/api/auth/change-password',{
+    method:'POST',cookie:studentCookie,
+    body:{currentPassword:portalAccount.data.temporaryPassword,newPassword:'Student-Portal-Changed-2026!'}
+  });
+  assert.equal(changedStudentPassword.response.status,200);
+  const studentPortalMe = await request('/api/student-portal/me',{cookie:studentCookie});
+  assert.equal(studentPortalMe.response.status,200);
+  assert.equal(studentPortalMe.data.student.studentId.startsWith('NEM-'),true);
+  const studentPortalSemesters = await request('/api/student-portal/semesters',{cookie:studentCookie});
+  assert.equal(studentPortalSemesters.response.status,200);
+  assert.equal(studentPortalSemesters.data.semesters[0].eligibleToPrintSlip,true);
+  const studentPrintedSlip = await request('/api/student-portal/exam-slips/'+examNumber.data.examNumber.id+'/print',{
+    method:'POST',cookie:studentCookie,body:{}
+  });
+  assert.equal(studentPrintedSlip.response.status,200,`Student self-service printing failed: ${JSON.stringify(studentPrintedSlip.data)}`);
+  assert.equal(studentPrintedSlip.data.slip.printCount,2,'Staff and student print events must both be recorded');
+  const studentPrintAudit = await pool.query(
+    `SELECT COUNT(*)::int AS count FROM exam_slip_print_events
+     WHERE institution_id=$1 AND exam_number_id=$2 AND printed_by=$3`,
+    [fixtures.institution,examNumber.data.examNumber.id,portalAccount.data.account.id]
+  );
+  assert.equal(studentPrintAudit.rows[0].count,1,'Student self-print must record the student account and timestamp');
   const printableEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
   assert.equal(printableEligibility.data.eligibility.eligibleToPrintSlip,true,'A fully paid student can print only after the Exam Number has been issued');
   const printedSlip = await request('/api/academic/exam-numbers/'+examNumber.data.examNumber.id+'/print',{
