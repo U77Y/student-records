@@ -99,6 +99,11 @@ async function loadFinanceFees(){
  if(page!=='finance'||!apiUser?.permissions?.includes('finance.fees.read'))return;
  const schedulesHost=$('#financeFeeSchedules'),balancesHost=$('#financeFeeBalances');
  if(!schedulesHost||!balancesHost)return;
+ const addScheduleButton=$('#feeScheduleAdd');if(addScheduleButton)addScheduleButton.onclick=addFeeSchedule;
+ const addPlanButton=$('#feeProgrammePlanAdd');if(addPlanButton)addPlanButton.onclick=addProgrammeFeePlan;
+ const assessStudentButton=$('#feeAssessStudent');if(assessStudentButton)assessStudentButton.onclick=selectStudentForFeeAssessment;
+ const balanceSearchButton=$('#feeBalanceSearchBtn');if(balanceSearchButton)balanceSearchButton.onclick=loadFinanceFees;
+ const balanceRefreshButton=$('#feeBalanceRefresh');if(balanceRefreshButton)balanceRefreshButton.onclick=loadFinanceFees;
  try{
   const query=($('#feeBalanceSearch')?.value||'').trim();
   const [schedulesResult,balancesResult,plansResult]=await Promise.all([
@@ -118,11 +123,6 @@ async function loadFinanceFees(){
   balancesHost.querySelectorAll('[data-fee-adjust]').forEach(button=>button.addEventListener('click',()=>adjustStudentFee(button.dataset.feeAdjust)));
   balancesHost.querySelectorAll('[data-exam-number-override]').forEach(button=>button.addEventListener('click',()=>approveFinanceExamOverride(button.dataset.examNumberOverride,'exam_number')));
   balancesHost.querySelectorAll('[data-exam-eligibility-override]').forEach(button=>button.addEventListener('click',()=>approveFinanceExamOverride(button.dataset.examEligibilityOverride,'exam_eligibility')));
-  const addScheduleButton=$('#feeScheduleAdd');if(addScheduleButton)addScheduleButton.onclick=addFeeSchedule;
-  const addPlanButton=$('#feeProgrammePlanAdd');if(addPlanButton)addPlanButton.onclick=addProgrammeFeePlan;
-  const assessStudentButton=$('#feeAssessStudent');if(assessStudentButton)assessStudentButton.onclick=selectStudentForFeeAssessment;
-  const balanceSearchButton=$('#feeBalanceSearchBtn');if(balanceSearchButton)balanceSearchButton.onclick=loadFinanceFees;
-  const balanceRefreshButton=$('#feeBalanceRefresh');if(balanceRefreshButton)balanceRefreshButton.onclick=loadFinanceFees;
  }catch(error){
   console.error(error);
   schedulesHost.textContent=error.status===403?'Finance fee access is not assigned to this account.':'Could not load fee schedules.';
