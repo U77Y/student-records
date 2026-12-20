@@ -63,11 +63,26 @@ async function seedUsers() {
     )).rows[0].id;
     await pool.query('INSERT INTO user_roles (user_id, role_id, institution_id) VALUES ($1,$2,$3)', [userId, roleId, institutionId]);
     await pool.query('INSERT INTO user_departments (user_id, department_id, institution_id) VALUES ($1,$2,$3)', [userId, departmentId, institutionId]);
+    return userId;
   }
-  await makeUser('finance.browser.staff', staffRoleId);
+  const staffId = await makeUser('finance.browser.staff', staffRoleId);
   await makeUser('finance.browser.hod', hodRoleId);
   await makeUser('finance.browser.newhire', staffRoleId, true);
   await makeUser('system.admin.browser', adminRoleId);
+  const studentId = (await pool.query(
+    `INSERT INTO student_records
+       (institution_id, registration_number, first_name, last_name, created_by, updated_by)
+     VALUES ($1,'BROWSER-STUDENT-001','Browser','Test Student',$2,$2)
+     RETURNING id`,
+    [institutionId, staffId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO student_placements
+       (institution_id, student_id, campus_name, programme_name, cohort_year, created_by)
+     VALUES ($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
+    [institutionId, studentId, staffId]
+  );
+  return studentId;
 }
 
 async function waitFor(url) {
@@ -82,7 +97,7 @@ async function waitFor(url) {
 }
 
 try {
-  await seedUsers();
+  const studentId = await seedUsers();
   apiProcess = spawn(process.execPath, ['dist/src/server.js'], {
     cwd: path.join(repoRoot, 'backend'),
     env: {
@@ -116,8 +131,7 @@ try {
   await staffPage.locator('#financeResultCount').waitFor();
 
   await staffPage.locator('[data-action="finance-add-payment"]').click();
-  await staffPage.locator('input[name="studentReference"]').fill('BROWSER-STUDENT-001');
-  await staffPage.locator('input[name="studentName"]').fill('Browser Test Student');
+  await staffPage.locator('#financeStudentSelect').selectOption(studentId);
   await staffPage.locator('input[name="amount"]').fill('125000');
   await staffPage.locator('select[name="paymentMethod"]').selectOption('bank');
   await staffPage.locator('input[name="paymentReference"]').fill('BROWSER-REF-001');
@@ -142,15 +156,14 @@ try {
   assert.equal(staffReviewAttempt.status, 403, 'Finance staff must not verify payments');
   assert.equal(staffReviewAttempt.body.error, 'FINANCE_HOD_REQUIRED');
 
-  const bulkSeed = await staffPage.evaluate(async () => {
+  const bulkSeed = await staffPage.evaluate(async studentId => {
     const statuses = [];
     for (let index = 0; index < 51; index++) {
       const response = await fetch('/api/finance/payments', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          studentReference: 'BROWSER-BULK-' + String(index + 1).padStart(3, '0'),
-          studentName: 'Browser Bulk Student ' + (index + 1),
+          studentId,
           amount: 50000 + index,
           paymentMethod: 'cash',
           paymentDate: '2026-12-18'
@@ -160,7 +173,7 @@ try {
       if (response.status !== 201) break;
     }
     return statuses;
-  });
+  }, studentId);
   assert.equal(bulkSeed.length, 51);
   assert.ok(bulkSeed.every(status => status === 201), 'All bulk test payments should be accepted');
 
