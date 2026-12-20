@@ -597,7 +597,7 @@ try {
     'Fee balance must include audited debit/credit adjustments');
   const feeLedgerAudit = await pool.query(
     `SELECT action,entity_id FROM audit_logs
-     WHERE institution_id=$1 AND entity_id = ANY($2::uuid[])`,
+     WHERE institution_id=$1 AND entity_id = ANY($2::text[])`,
     [fixtures.institution,[createdFeeSchedule.data.schedule.id,feeAssessment.data.assessment.id,
       creditAdjustment.data.adjustment.id,debitAdjustment.data.adjustment.id]]
   );
