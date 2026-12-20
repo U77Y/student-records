@@ -177,6 +177,38 @@ BEGIN
       WHERE code IN ('finance.fees.read','finance.fees.manage','finance.fees.adjust')) <> 3 THEN
     RAISE EXCEPTION 'Finance fee permissions were not seeded';
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_name='student_records' AND column_name='nemahai_student_id' AND is_nullable='NO')
+     OR NOT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_name='student_records' AND column_name='nactvet_number') THEN
+    RAISE EXCEPTION 'Separate NEMAHAI Student ID and optional NACTVET number are required';
+  END IF;
+  IF to_regclass('public.student_records_nactvet_number_unique') IS NULL THEN
+    RAISE EXCEPTION 'NACTVET number must be unique within the institution';
+  END IF;
+  IF to_regclass('public.fee_programme_plans') IS NULL
+     OR to_regclass('public.academic_semester_enrollments') IS NULL
+     OR to_regclass('public.student_semester_accounts') IS NULL
+     OR to_regclass('public.finance_fee_overrides') IS NULL
+     OR to_regclass('public.student_exam_numbers') IS NULL
+     OR to_regclass('public.exam_slip_print_events') IS NULL THEN
+    RAISE EXCEPTION 'NEMAHAI semester fee, override, exam or print audit schema is incomplete';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_name='finance_payments' AND column_name='payer_name') THEN
+    RAISE EXCEPTION 'Finance payment must capture the actual payer identity';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions WHERE code IN
+      ('academic.enrollment.manage','academic.exam.issue','academic.exam.print',
+       'academic.exam.read','finance.fees.override')) <> 5 THEN
+    RAISE EXCEPTION 'Academic and finance exam-control permissions were not seeded';
+  END IF;
+  IF (SELECT COUNT(*) FROM pg_trigger WHERE tgname IN
+      ('student_semester_accounts_no_update_delete','finance_fee_overrides_no_update_delete',
+       'student_exam_numbers_no_update_delete','exam_slip_print_events_no_update_delete')
+      AND NOT tgisinternal) <> 4 THEN
+    RAISE EXCEPTION 'Semester charges, finance overrides, exam numbers and print events must be append-only';
+  END IF;
   IF (SELECT COUNT(*) FROM pg_constraint
       WHERE conname IN (
         'roles_id_institution_unique',
