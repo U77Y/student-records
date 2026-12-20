@@ -23,7 +23,7 @@ studentPortalRouter.get('/me', async (req, res, next) => {
   if (!actor) return;
   try {
     const result = await pool.query(
-      `SELECT s.nemahai_student_id,s.nactvet_number,s.registration_number,
+      `SELECT s.id,s.nemahai_student_id,s.nactvet_number,s.registration_number,
               s.first_name,s.middle_name,s.last_name,s.student_status,
               p.campus_name,p.programme_name,p.cohort_year
        FROM student_records s
@@ -35,6 +35,7 @@ studentPortalRouter.get('/me', async (req, res, next) => {
     if (!result.rowCount) return res.status(404).json({ error: 'STUDENT_RECORD_NOT_FOUND' });
     const row = result.rows[0];
     res.json({ student: {
+      studentRecordId: row.id,
       studentId: row.nemahai_student_id,
       nactvetNumber: row.nactvet_number,
       registrationNumber: row.registration_number,
