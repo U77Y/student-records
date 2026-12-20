@@ -32,7 +32,7 @@ CREATE TABLE fee_programme_plans (
   cohort_year SMALLINT NOT NULL CHECK (cohort_year BETWEEN 2000 AND 2200),
   academic_year VARCHAR(9) NOT NULL CHECK (academic_year ~ '^[0-9]{4}/[0-9]{4}$'),
   total_tuition NUMERIC(14,2) NOT NULL CHECK (total_tuition > 0),
-  school_fee_per_semester NUMERIC(14,2) NOT NULL CHECK (school_fee_per_semester >= 0),
+  school_fee_per_semester NUMERIC(14,2) NOT NULL CHECK (school_fee_per_semester > 0),
   status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active','archived')),
   created_by UUID NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
