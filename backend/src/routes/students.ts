@@ -7,7 +7,7 @@ export const studentsRouter = Router();
 
 const statusSchema = z.enum(['enrolled', 'deferred', 'withdrawn', 'completed']);
 const createSchema = z.object({
-  registrationNumber: z.string().trim().min(2).max(100),
+  registrationNumber: z.string().trim().min(2).max(100).transform((value) => value.toUpperCase()),
   firstName: z.string().trim().min(1).max(100),
   middleName: z.string().trim().max(100).optional().nullable(),
   lastName: z.string().trim().min(1).max(100),
