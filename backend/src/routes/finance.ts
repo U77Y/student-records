@@ -18,6 +18,7 @@ function addMoney(left: string, right: string): string {
 
 const paymentSchema = z.object({
   studentId: z.string().uuid(),
+  payerName: z.string().trim().min(2).max(180),
   amount: z.number().finite().positive().max(999999999999)
     .refine((value) => /^\d+(?:\.\d{1,2})?$/.test(String(value)), 'Amount must have no more than two decimal places'),
   paymentMethod: z.enum(['bank', 'mobile_money', 'cash', 'other']),
@@ -55,7 +56,7 @@ async function requireFinanceDepartment(req: any, res: any): Promise<string[] | 
 }
 
 const paymentSelect = `
-  SELECT p.id, p.student_id, p.student_reference, p.student_name, p.amount::text AS amount,
+  SELECT p.id, p.student_id, p.student_reference, p.student_name, p.payer_name, p.amount::text AS amount,
          p.currency, p.payment_method, p.payment_reference, p.payment_date,
          p.evidence_url, p.notes, p.status, p.review_note, p.created_at,
          p.reviewed_at, submitter.full_name AS submitted_by_name,
@@ -281,13 +282,13 @@ financeRouter.post('/payments', requireAuth, requirePermission('finance.payments
     const studentName = [student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ');
     const created = await client.query(
       `INSERT INTO finance_payments
-       (institution_id, department_id, student_id, student_reference, student_name, amount, currency, payment_method,
+       (institution_id, department_id, student_id, student_reference, student_name, payer_name, amount, currency, payment_method,
         payment_reference, payment_date, evidence_url, notes, submitted_by)
-       VALUES ($1,$2,$3,$4,$5,$6,'TZS',$7,$8,$9,$10,$11,$12)
-       RETURNING id, student_id, student_reference, student_name, amount::text AS amount, currency,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'TZS',$8,$9,$10,$11,$12,$13)
+       RETURNING id, student_id, student_reference, student_name, payer_name, amount::text AS amount, currency,
                  payment_method, payment_reference, payment_date, evidence_url, notes, status, created_at`,
       [actor.institutionId, departmentIds[0], parsed.data.studentId, student.registration_number, studentName,
-       parsed.data.amount, parsed.data.paymentMethod, parsed.data.paymentReference?.trim() || null,
+       parsed.data.payerName, parsed.data.amount, parsed.data.paymentMethod, parsed.data.paymentReference?.trim() || null,
        parsed.data.paymentDate, parsed.data.evidenceUrl || null, parsed.data.notes || null, actor.id]
     );
     const payment = created.rows[0];
@@ -299,7 +300,7 @@ financeRouter.post('/payments', requireAuth, requirePermission('finance.payments
     await client.query(
       `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
        VALUES ($1,$2,'finance.payment.submitted','finance_payment',$3,$4::jsonb)`,
-      [actor.institutionId, actor.id, payment.id, JSON.stringify({ studentReference: payment.student_reference, amount: payment.amount, currency: 'TZS' })]
+      [actor.institutionId, actor.id, payment.id, JSON.stringify({ studentReference: payment.student_reference, payerName: payment.payer_name, amount: payment.amount, currency: 'TZS' })]
     );
     await client.query('COMMIT');
     res.status(201).json({ payment });
