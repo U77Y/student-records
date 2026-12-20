@@ -1,0 +1,216 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { pool } from '../db';
+import { requireAuth, requirePermission } from '../middleware/auth';
+
+export const studentsRouter = Router();
+
+const statusSchema = z.enum(['enrolled', 'deferred', 'withdrawn', 'completed']);
+const createSchema = z.object({
+  registrationNumber: z.string().trim().min(2).max(100),
+  firstName: z.string().trim().min(1).max(100),
+  middleName: z.string().trim().max(100).optional().nullable(),
+  lastName: z.string().trim().min(1).max(100),
+  campusName: z.string().trim().min(2).max(180),
+  programmeName: z.string().trim().min(2).max(180),
+  cohortYear: z.number().int().min(2000).max(2200),
+  studentStatus: statusSchema.default('enrolled')
+});
+
+const updateSchema = createSchema;
+
+const studentSelect = `
+  SELECT s.id, s.registration_number, s.first_name, s.middle_name, s.last_name,
+         s.student_status, s.created_at, s.updated_at,
+         p.campus_name, p.programme_name, p.cohort_year,
+         p.effective_from AS placement_effective_from
+  FROM student_records s
+  LEFT JOIN student_placements p
+    ON p.student_id = s.id AND p.institution_id = s.institution_id
+   AND p.effective_to IS NULL
+`;
+
+function toStudent(row: any) {
+  return {
+    id: row.id,
+    registrationNumber: row.registration_number,
+    firstName: row.first_name,
+    middleName: row.middle_name,
+    lastName: row.last_name,
+    studentStatus: row.student_status,
+    campusName: row.campus_name,
+    programmeName: row.programme_name,
+    cohortYear: row.cohort_year === null ? null : Number(row.cohort_year),
+    placementEffectiveFrom: row.placement_effective_from,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+studentsRouter.get('/', requireAuth, requirePermission('students.read'), async (req, res, next) => {
+  try {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+    const limitRaw = Number(req.query.limit ?? 50);
+    const offsetRaw = Number(req.query.offset ?? 0);
+    const limit = Number.isInteger(limitRaw) ? Math.min(Math.max(limitRaw, 1), 100) : 50;
+    const offset = Number.isInteger(offsetRaw) ? Math.max(offsetRaw, 0) : 0;
+    const institutionId = req.session.user!.institutionId;
+    const result = await pool.query(
+      `${studentSelect}
+       WHERE s.institution_id = $1
+         AND ($2::text = '' OR
+              s.registration_number ILIKE '%' || $2 || '%' OR
+              s.first_name ILIKE '%' || $2 || '%' OR
+              COALESCE(s.middle_name, '') ILIKE '%' || $2 || '%' OR
+              s.last_name ILIKE '%' || $2 || '%' OR
+              p.campus_name ILIKE '%' || $2 || '%' OR
+              p.programme_name ILIKE '%' || $2 || '%')
+       ORDER BY s.created_at DESC, s.registration_number
+       LIMIT $3 OFFSET $4`,
+      [institutionId, query, limit, offset]
+    );
+    const count = await pool.query(
+      `SELECT COUNT(*)::int AS total
+       FROM student_records s
+       LEFT JOIN student_placements p
+         ON p.student_id = s.id AND p.institution_id = s.institution_id AND p.effective_to IS NULL
+       WHERE s.institution_id = $1
+         AND ($2::text = '' OR
+              s.registration_number ILIKE '%' || $2 || '%' OR
+              s.first_name ILIKE '%' || $2 || '%' OR
+              COALESCE(s.middle_name, '') ILIKE '%' || $2 || '%' OR
+              s.last_name ILIKE '%' || $2 || '%' OR
+              p.campus_name ILIKE '%' || $2 || '%' OR
+              p.programme_name ILIKE '%' || $2 || '%')`,
+      [institutionId, query]
+    );
+    res.json({ students: result.rows.map(toStudent), total: count.rows[0].total, limit, offset });
+  } catch (error) { next(error); }
+});
+
+studentsRouter.get('/:id', requireAuth, requirePermission('students.read'), async (req, res, next) => {
+  try {
+    const id = z.string().uuid().safeParse(req.params.id);
+    if (!id.success) return res.status(400).json({ error: 'INVALID_STUDENT_ID' });
+    const result = await pool.query(
+      `${studentSelect}
+       WHERE s.id = $1 AND s.institution_id = $2`,
+      [id.data, req.session.user!.institutionId]
+    );
+    if (!result.rows[0]) return res.status(404).json({ error: 'STUDENT_NOT_FOUND' });
+    res.json({ student: toStudent(result.rows[0]) });
+  } catch (error) { next(error); }
+});
+
+studentsRouter.post('/', requireAuth, requirePermission('students.create'), async (req, res, next) => {
+  const parsed = createSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_STUDENT_INPUT' });
+  const actor = req.session.user!;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const inserted = await client.query(
+      `INSERT INTO student_records
+         (institution_id, registration_number, first_name, middle_name, last_name,
+          student_status, created_by, updated_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$7)
+       RETURNING id`,
+      [actor.institutionId, parsed.data.registrationNumber, parsed.data.firstName,
+       parsed.data.middleName || null, parsed.data.lastName, parsed.data.studentStatus, actor.id]
+    );
+    const studentId = inserted.rows[0].id;
+    await client.query(
+      `INSERT INTO student_placements
+         (institution_id, student_id, campus_name, programme_name, cohort_year, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [actor.institutionId, studentId, parsed.data.campusName, parsed.data.programmeName,
+       parsed.data.cohortYear, actor.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1,$2,'student.registered','student',$3,$4::jsonb)`,
+      [actor.institutionId, actor.id, studentId, JSON.stringify({ registrationNumber: parsed.data.registrationNumber })]
+    );
+    await client.query('COMMIT');
+    const result = await pool.query(
+      `${studentSelect} WHERE s.id = $1 AND s.institution_id = $2`,
+      [studentId, actor.institutionId]
+    );
+    res.status(201).json({ student: toStudent(result.rows[0]) });
+  } catch (error: any) {
+    await client.query('ROLLBACK');
+    if (error.code === '23505') return res.status(409).json({ error: 'REGISTRATION_NUMBER_ALREADY_EXISTS' });
+    next(error);
+  } finally { client.release(); }
+});
+
+studentsRouter.patch('/:id', requireAuth, requirePermission('students.update'), async (req, res, next) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) return res.status(400).json({ error: 'INVALID_STUDENT_ID' });
+  const parsed = updateSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_STUDENT_INPUT' });
+  const actor = req.session.user!;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const existing = await client.query(
+      `SELECT s.id, s.registration_number, s.first_name, s.middle_name, s.last_name,
+              s.student_status, p.campus_name, p.programme_name, p.cohort_year
+       FROM student_records s
+       JOIN student_placements p ON p.student_id = s.id AND p.institution_id = s.institution_id
+         AND p.effective_to IS NULL
+       WHERE s.id = $1 AND s.institution_id = $2
+       FOR UPDATE OF s, p`,
+      [id.data, actor.institutionId]
+    );
+    if (!existing.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'STUDENT_NOT_FOUND' });
+    }
+    const before = existing.rows[0];
+    await client.query(
+      `UPDATE student_records
+       SET registration_number = $3, first_name = $4, middle_name = $5, last_name = $6,
+           student_status = $7, updated_by = $8, updated_at = NOW()
+       WHERE id = $1 AND institution_id = $2`,
+      [id.data, actor.institutionId, parsed.data.registrationNumber, parsed.data.firstName,
+       parsed.data.middleName || null, parsed.data.lastName, parsed.data.studentStatus, actor.id]
+    );
+    const placementChanged = before.campus_name !== parsed.data.campusName ||
+      before.programme_name !== parsed.data.programmeName ||
+      Number(before.cohort_year) !== parsed.data.cohortYear;
+    if (placementChanged) {
+      await client.query(
+        `UPDATE student_placements SET effective_to = CURRENT_DATE
+         WHERE student_id = $1 AND institution_id = $2 AND effective_to IS NULL`,
+        [id.data, actor.institutionId]
+      );
+      await client.query(
+        `INSERT INTO student_placements
+           (institution_id, student_id, campus_name, programme_name, cohort_year, effective_from, created_by)
+         VALUES ($1,$2,$3,$4,$5,CURRENT_DATE,$6)`,
+        [actor.institutionId, id.data, parsed.data.campusName, parsed.data.programmeName,
+         parsed.data.cohortYear, actor.id]
+      );
+    }
+    await client.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1,$2,'student.updated','student',$3,$4::jsonb)`,
+      [actor.institutionId, actor.id, id.data, JSON.stringify({
+        registrationNumberChanged: before.registration_number !== parsed.data.registrationNumber,
+        placementChanged,
+        statusChanged: before.student_status !== parsed.data.studentStatus
+      })]
+    );
+    await client.query('COMMIT');
+    const result = await pool.query(
+      `${studentSelect} WHERE s.id = $1 AND s.institution_id = $2`,
+      [id.data, actor.institutionId]
+    );
+    res.json({ student: toStudent(result.rows[0]) });
+  } catch (error: any) {
+    await client.query('ROLLBACK');
+    if (error.code === '23505') return res.status(409).json({ error: 'REGISTRATION_NUMBER_ALREADY_EXISTS' });
+    next(error);
+  } finally { client.release(); }
+});
