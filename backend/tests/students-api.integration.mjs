@@ -155,6 +155,7 @@ try {
     cookie: adminCookie,
     body: {
       registrationNumber: 'NEM-REG-001',
+      nactvetNumber: 'NACTVET-TEST-001',
       firstName: 'Asha',
       middleName: 'Neema',
       lastName: 'Mushi',
@@ -167,6 +168,8 @@ try {
   assert.equal(created.response.status, 201, `Student registration failed: ${JSON.stringify(created.data)}`);
   const studentId = created.data.student.id;
   assert.equal(created.data.student.registrationNumber, 'NEM-REG-001');
+  assert.match(created.data.student.studentId, /^NEM-\\d{4}-\\d{6}$/);
+  assert.equal(created.data.student.nactvetNumber, null, 'NACTVET number must be optional at admission');
   assert.equal(created.data.student.campusName, 'Main Campus');
 
   const duplicate = await request('/api/students', {
@@ -209,6 +212,9 @@ try {
   assert.equal(updated.response.status, 200, `Student update failed: ${JSON.stringify(updated.data)}`);
   assert.equal(updated.data.student.campusName, 'Second Campus');
   assert.equal(updated.data.student.studentStatus, 'deferred');
+  assert.equal(updated.data.student.nactvetNumber, 'NACTVET-TEST-001');
+  const byNactvet = await request('/api/students?q=NACTVET-TEST-001', { cookie: adminCookie });
+  assert.equal(byNactvet.data.students[0].studentId, created.data.student.studentId, 'NACTVET number must link to the existing permanent NEMAHAI Student ID');
 
   const placements = await pool.query(
     'SELECT campus_name, programme_name, effective_from, effective_to FROM student_placements WHERE student_id = $1 ORDER BY effective_from',
