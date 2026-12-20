@@ -339,7 +339,7 @@ try {
   await hodPage.locator('#academicEligibility').getByText('Financial clearance').waitFor();
   const academicStatus = await hodPage.locator('#academicEligibility').innerText();
   assert.ok(academicStatus.includes('50%'), 'Academic semester account must apply the 50% first-semester tuition rule');
-  assert.ok(academicStatus.includes('1,675,000'), 'Previous unpaid fees must carry into the new semester and remain visible');
+  assert.ok(academicStatus.includes('1,800,000'), 'Pending payments must not reduce carried debt until Finance verifies them');
   assert.ok(academicStatus.includes('BLOCKED'), 'Unpaid cumulative fees must block Exam Number and Exam Slip eligibility');
   await hodPage.locator('[data-page="finance"]').click();
   await hodPage.locator('#financeSearch').waitFor();
