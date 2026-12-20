@@ -633,12 +633,13 @@ try {
   assert.equal(tuitionVerified.response.status,200);
   const clearedEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
   assert.equal(clearedEligibility.data.eligibility.eligibleToIssueExamNumber,true);
-  assert.equal(clearedEligibility.data.eligibility.eligibleToPrintSlip,true);
   assert.equal(clearedEligibility.data.eligibility.eligibleToSitExam,true);
   const examNumber = await request('/api/academic/exam-numbers',{
     method:'POST',cookie:hodCookie,body:{studentId:semesterStudentId,academicYear:'2026/2027',semesterNumber:1}
   });
   assert.equal(examNumber.response.status,201,`Exam number issuance failed: ${JSON.stringify(examNumber.data)}`);
+  const printableEligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=1',{cookie:hodCookie});
+  assert.equal(printableEligibility.data.eligibility.eligibleToPrintSlip,true,'A fully paid student can print only after the Exam Number has been issued');
   const printedSlip = await request('/api/academic/exam-numbers/'+examNumber.data.examNumber.id+'/print',{
     method:'POST',cookie:hodCookie,body:{}
   });
