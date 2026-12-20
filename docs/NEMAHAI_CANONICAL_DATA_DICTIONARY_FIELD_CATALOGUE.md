@@ -177,6 +177,7 @@ Candidate relationships to validate:
 - Procurement requisitions, purchase orders, goods receipts, supplier invoices and payments are distinct records linked by explicit references.
 - Stock movement is event-based; asset custody and maintenance are separately versioned histories.
 - NACTVET-issued certificate artifacts and verification outcomes are external records referenced by college-side tracking, not created as official college-issued certificates.
+- **NACTVET is the official certificate issuer and verification authority.** The college CMIS records only internal clearance, submission, response and tracking information; it must not represent the college as issuing or validating NACTVET certificates.
 - Welfare case and HR case are separate restricted entities; no generic shared “notes” table should expose their content across departments.
 
 ## 12. Data quality and validation rule register
