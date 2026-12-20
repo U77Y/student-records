@@ -940,7 +940,6 @@ try {
     method: 'POST', cookie: staffCookie, body: { reason: 'I can no longer access my account' }
   });
   assert.equal(staffReset.response.status, 201);
-  const adminCookie = await login('system.admin.test');
   const ownerCookie = await login('institution.owner.test');
   const adminQueue = await request('/api/users/password-reset-requests', { cookie: adminCookie });
   assert.equal(adminQueue.response.status, 200);
