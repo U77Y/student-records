@@ -10,7 +10,8 @@
     "start": "node dist/src/server.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "bootstrap:owner": "tsx scripts/bootstrap-owner.ts",
-    "test:finance-integration": "node tests/finance-api.integration.mjs"
+    "test:finance-integration": "node tests/finance-api.integration.mjs",
+    "test:students-integration": "node tests/students-api.integration.mjs"
   },
   "engines": {
     "node": ">=20"
