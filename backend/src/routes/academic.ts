@@ -371,3 +371,380 @@ academicRouter.get('/students',requireAuth,requirePermission('academic.exam.read
     }))});
   }catch(error){next(error);}
 });
+
+
+const courseSchema=z.object({
+  courseCode:z.string().trim().min(2).max(40).regex(/^[A-Za-z0-9._-]+$/),
+  courseName:z.string().trim().min(3).max(180),
+  programmeName:z.string().trim().min(2).max(180),
+  yearOfStudy:z.number().int().min(1).max(10),
+  semesterNumber:semesterSchema,
+  creditUnits:z.number().positive().max(100)
+}).strict();
+
+academicRouter.get('/courses',requireAuth,requirePermission('academic.courses.manage'),async(req,res,next)=>{
+  try{
+    const actor=req.session.user!;
+    const result=await pool.query(
+      `SELECT id,course_code,course_name,programme_name,year_of_study,semester_number,
+              credit_units::text,status,created_at
+       FROM academic_courses WHERE institution_id=$1
+       ORDER BY programme_name,year_of_study,semester_number,course_code`,
+      [actor.institutionId]
+    );
+    res.json({courses:result.rows.map((r:any)=>({
+      id:r.id,courseCode:r.course_code,courseName:r.course_name,programmeName:r.programme_name,
+      yearOfStudy:Number(r.year_of_study),semesterNumber:Number(r.semester_number),
+      creditUnits:r.credit_units,status:r.status,createdAt:r.created_at
+    }))});
+  }catch(error){next(error);}
+});
+
+academicRouter.post('/courses',requireAuth,requirePermission('academic.courses.manage'),async(req,res,next)=>{
+  const parsed=courseSchema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'INVALID_ACADEMIC_COURSE'});
+  const actor=req.session.user!;
+  try{
+    const result=await pool.query(
+      `INSERT INTO academic_courses
+       (institution_id,course_code,course_name,programme_name,year_of_study,semester_number,credit_units,created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+       RETURNING id,course_code,course_name,programme_name,year_of_study,semester_number,credit_units::text,status`,
+      [actor.institutionId,parsed.data.courseCode.toUpperCase(),parsed.data.courseName,
+       parsed.data.programmeName,parsed.data.yearOfStudy,parsed.data.semesterNumber,parsed.data.creditUnits,actor.id]
+    );
+    const c=result.rows[0];
+    await pool.query(
+      `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
+       VALUES($1,$2,'academic.course.created','academic_course',$3,$4::jsonb)`,
+      [actor.institutionId,actor.id,c.id,JSON.stringify({courseCode:c.course_code,programmeName:c.programme_name})]
+    );
+    res.status(201).json({course:{id:c.id,courseCode:c.course_code,courseName:c.course_name,
+      programmeName:c.programme_name,yearOfStudy:Number(c.year_of_study),semesterNumber:Number(c.semester_number),
+      creditUnits:c.credit_units,status:c.status}});
+  }catch(error:any){
+    if(error.code==='23505')return res.status(409).json({error:'COURSE_CODE_ALREADY_EXISTS'});
+    next(error);
+  }
+});
+
+const offeringSchema=z.object({
+  courseId:z.string().uuid(),academicYear:yearSchema,semesterNumber:semesterSchema,yearOfStudy:z.number().int().min(1).max(10)
+}).strict();
+academicRouter.post('/offerings',requireAuth,requirePermission('academic.courses.manage'),async(req,res,next)=>{
+  const parsed=offeringSchema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'INVALID_COURSE_OFFERING'});
+  const actor=req.session.user!;
+  try{
+    const course=await pool.query(
+      `SELECT id,year_of_study,semester_number FROM academic_courses
+       WHERE id=$1 AND institution_id=$2 AND status='active'`,
+      [parsed.data.courseId,actor.institutionId]
+    );
+    if(!course.rowCount)return res.status(404).json({error:'COURSE_NOT_FOUND'});
+    if(Number(course.rows[0].year_of_study)!==parsed.data.yearOfStudy||
+       Number(course.rows[0].semester_number)!==parsed.data.semesterNumber)
+      return res.status(409).json({error:'COURSE_OFFERING_DOES_NOT_MATCH_COURSE_STRUCTURE'});
+    const result=await pool.query(
+      `INSERT INTO academic_course_offerings(institution_id,course_id,academic_year,semester_number,year_of_study,created_by)
+       VALUES($1,$2,$3,$4,$5,$6) RETURNING id,course_id,academic_year,semester_number,year_of_study,status`,
+      [actor.institutionId,parsed.data.courseId,parsed.data.academicYear,parsed.data.semesterNumber,parsed.data.yearOfStudy,actor.id]
+    );
+    res.status(201).json({offering:result.rows[0]});
+  }catch(error:any){
+    if(error.code==='23505')return res.status(409).json({error:'COURSE_OFFERING_ALREADY_EXISTS'});
+    next(error);
+  }
+});
+
+const courseEnrollmentSchema=z.object({semesterEnrollmentId:z.string().uuid(),offeringId:z.string().uuid()}).strict();
+academicRouter.post('/course-enrollments',requireAuth,requirePermission('academic.courses.manage'),async(req,res,next)=>{
+  const parsed=courseEnrollmentSchema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'INVALID_COURSE_ENROLLMENT'});
+  const actor=req.session.user!;
+  try{
+    const match=await pool.query(
+      `SELECT e.id,e.student_id,e.academic_year,e.semester_number,e.year_of_study,
+              o.id AS offering_id,o.academic_year AS offering_year,o.semester_number AS offering_semester,
+              o.year_of_study AS offering_study,o.status
+       FROM academic_semester_enrollments e
+       JOIN academic_course_offerings o ON o.id=$2 AND o.institution_id=e.institution_id
+       WHERE e.id=$1 AND e.institution_id=$3`,
+      [parsed.data.semesterEnrollmentId,parsed.data.offeringId,actor.institutionId]
+    );
+    if(!match.rowCount)return res.status(404).json({error:'SEMESTER_OR_OFFERING_NOT_FOUND'});
+    const r=match.rows[0];
+    if(r.academic_year!==r.offering_year||Number(r.semester_number)!==Number(r.offering_semester)||
+       Number(r.year_of_study)!==Number(r.offering_study))
+      return res.status(409).json({error:'COURSE_OFFERING_DOES_NOT_MATCH_STUDENT_SEMESTER'});
+    if(r.status!=='open')return res.status(409).json({error:'COURSE_OFFERING_CLOSED'});
+    const created=await pool.query(
+      `INSERT INTO academic_course_enrollments(institution_id,semester_enrollment_id,student_id,offering_id,created_by)
+       VALUES($1,$2,$3,$4,$5) RETURNING id,semester_enrollment_id,student_id,offering_id,status`,
+      [actor.institutionId,r.id,r.student_id,r.offering_id,actor.id]
+    );
+    res.status(201).json({courseEnrollment:created.rows[0]});
+  }catch(error:any){
+    if(error.code==='23505')return res.status(409).json({error:'STUDENT_ALREADY_ENROLLED_IN_COURSE'});
+    next(error);
+  }
+});
+
+const assessmentSchema=z.object({
+  componentCode:z.string().trim().min(2).max(40).regex(/^[A-Za-z0-9._-]+$/),
+  componentName:z.string().trim().min(2).max(120),
+  componentType:z.enum(['continuous','practical','final_exam','other']),
+  maxScore:z.number().positive().max(1000),
+  weightPercent:z.number().positive().max(100)
+}).strict();
+academicRouter.post('/offerings/:id/assessments',requireAuth,requirePermission('academic.courses.manage'),async(req,res,next)=>{
+  const id=z.string().uuid().safeParse(req.params.id),parsed=assessmentSchema.safeParse(req.body);
+  if(!id.success||!parsed.success)return res.status(400).json({error:'INVALID_ASSESSMENT_COMPONENT'});
+  const actor=req.session.user!,client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const offering=await client.query(
+      'SELECT id,status FROM academic_course_offerings WHERE id=$1 AND institution_id=$2 FOR UPDATE',
+      [id.data,actor.institutionId]
+    );
+    if(!offering.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'COURSE_OFFERING_NOT_FOUND'});}
+    if(offering.rows[0].status!=='open'){await client.query('ROLLBACK');return res.status(409).json({error:'COURSE_OFFERING_CLOSED'});}
+    const total=await client.query(
+      'SELECT COALESCE(SUM(weight_percent),0)::numeric AS weight FROM academic_assessment_components WHERE institution_id=$1 AND offering_id=$2',
+      [actor.institutionId,id.data]
+    );
+    if(Number(total.rows[0].weight)+parsed.data.weightPercent>100.0001){
+      await client.query('ROLLBACK');return res.status(409).json({error:'ASSESSMENT_WEIGHTS_EXCEED_100'});
+    }
+    const created=await client.query(
+      `INSERT INTO academic_assessment_components
+       (institution_id,offering_id,component_code,component_name,component_type,max_score,weight_percent,created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+       RETURNING id,component_code,component_name,component_type,max_score::text,weight_percent::text`,
+      [actor.institutionId,id.data,parsed.data.componentCode.toUpperCase(),parsed.data.componentName,
+       parsed.data.componentType,parsed.data.maxScore,parsed.data.weightPercent,actor.id]
+    );
+    await client.query('COMMIT');
+    res.status(201).json({assessment:created.rows[0]});
+  }catch(error:any){await client.query('ROLLBACK').catch(()=>undefined);if(error.code==='23505')return res.status(409).json({error:'ASSESSMENT_CODE_ALREADY_EXISTS'});next(error);}
+  finally{client.release();}
+});
+
+const markSchema=z.object({
+  courseEnrollmentId:z.string().uuid(),componentId:z.string().uuid(),
+  score:z.number().min(0).max(1000),reason:z.string().trim().min(5).max(500)
+}).strict();
+academicRouter.post('/marks',requireAuth,requirePermission('academic.marks.manage'),async(req,res,next)=>{
+  const parsed=markSchema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'INVALID_ASSESSMENT_MARK'});
+  const actor=req.session.user!,client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const target=await client.query(
+      `SELECT ce.id,ce.student_id,ce.semester_enrollment_id,ce.offering_id,o.academic_year,o.semester_number,
+              ac.id AS component_id,ac.component_type,ac.max_score,ac.weight_percent,o.status AS offering_status
+       FROM academic_course_enrollments ce
+       JOIN academic_course_offerings o ON o.id=ce.offering_id AND o.institution_id=ce.institution_id
+       JOIN academic_assessment_components ac ON ac.id=$2 AND ac.offering_id=o.id AND ac.institution_id=o.institution_id
+       WHERE ce.id=$1 AND ce.institution_id=$3
+       FOR UPDATE OF ce,o`,
+      [parsed.data.courseEnrollmentId,parsed.data.componentId,actor.institutionId]
+    );
+    if(!target.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'COURSE_ENROLLMENT_OR_ASSESSMENT_NOT_FOUND'});}
+    const t=target.rows[0];
+    if(t.offering_status!=='open'){await client.query('ROLLBACK');return res.status(409).json({error:'COURSE_OFFERING_CLOSED'});}
+    if(parsed.data.score>Number(t.max_score)){await client.query('ROLLBACK');return res.status(400).json({error:'MARK_EXCEEDS_MAX_SCORE'});}
+    if(t.component_type==='final_exam'){
+      const status=await semesterFinancialStatus(client,actor.institutionId,t.student_id,t.academic_year,Number(t.semester_number));
+      const override=await client.query(
+        `SELECT 1 FROM finance_fee_overrides WHERE institution_id=$1 AND student_id=$2
+         AND academic_year=$3 AND semester_number=$4 AND override_scope='exam_eligibility' LIMIT 1`,
+        [actor.institutionId,t.student_id,t.academic_year,t.semester_number]
+      );
+      if(!status||!status.schoolFeeSatisfied||(!status.paidInFull&&!override.rowCount)){
+        await client.query('ROLLBACK');return res.status(402).json({error:'EXAM_ELIGIBILITY_REQUIRED',message:'Student is not financially eligible to sit the examination. Nenda kwa Mhasibu / Finance.'});
+      }
+    }
+    const existing=await client.query(
+      'SELECT id,score::text FROM academic_marks WHERE institution_id=$1 AND course_enrollment_id=$2 AND component_id=$3 FOR UPDATE',
+      [actor.institutionId,t.id,parsed.data.componentId]
+    );
+    const oldScore=existing.rows[0]?.score??null;
+    let mark;
+    if(existing.rowCount){
+      mark=(await client.query(
+        'UPDATE academic_marks SET score=$1,entered_by=$2,updated_at=NOW() WHERE id=$3 RETURNING id,score::text,updated_at',
+        [parsed.data.score,actor.id,existing.rows[0].id]
+      )).rows[0];
+    }else{
+      mark=(await client.query(
+        `INSERT INTO academic_marks(institution_id,course_enrollment_id,component_id,offering_id,score,entered_by)
+         VALUES($1,$2,$3,$4,$5,$6) RETURNING id,score::text,updated_at`,
+        [actor.institutionId,t.id,parsed.data.componentId,t.offering_id,parsed.data.score,actor.id]
+      )).rows[0];
+    }
+    await client.query(
+      `INSERT INTO academic_mark_events(institution_id,mark_id,old_score,new_score,reason,actor_user_id)
+       VALUES($1,$2,$3,$4,$5,$6)`,
+      [actor.institutionId,mark.id,oldScore,parsed.data.score,parsed.data.reason,actor.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
+       VALUES($1,$2,'academic.mark.recorded','academic_mark',$3,$4::jsonb)`,
+      [actor.institutionId,actor.id,mark.id,JSON.stringify({courseEnrollmentId:t.id,componentId:parsed.data.componentId,
+        oldScore,newScore:parsed.data.score,reason:parsed.data.reason})]
+    );
+    await client.query('COMMIT');
+    res.status(200).json({mark:{id:mark.id,score:mark.score,updatedAt:mark.updated_at}});
+  }catch(error){await client.query('ROLLBACK').catch(()=>undefined);next(error);}
+  finally{client.release();}
+});
+
+const gradeSchema=z.object({
+  gradeCode:z.string().trim().min(1).max(8),minScore:z.number().min(0).max(100),
+  maxScore:z.number().min(0).max(100),gradePoint:z.number().min(0).max(10),
+  classification:z.string().trim().min(2).max(80)
+}).strict();
+academicRouter.post('/grading-scale',requireAuth,requirePermission('academic.grading.manage'),async(req,res,next)=>{
+  const parsed=gradeSchema.safeParse(req.body);
+  if(!parsed.success||parsed.data?.maxScore<parsed.data?.minScore)return res.status(400).json({error:'INVALID_GRADING_BAND'});
+  const actor=req.session.user!,client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const overlap=await client.query(
+      `SELECT 1 FROM academic_grading_scales WHERE institution_id=$1
+       AND NOT(max_score<$2 OR min_score>$3) FOR UPDATE`,
+      [actor.institutionId,parsed.data.minScore,parsed.data.maxScore]
+    );
+    if(overlap.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'GRADING_BAND_OVERLAPS_EXISTING_BAND'});}
+    const created=await client.query(
+      `INSERT INTO academic_grading_scales(institution_id,grade_code,min_score,max_score,grade_point,classification,created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,grade_code,min_score,max_score,grade_point,classification`,
+      [actor.institutionId,parsed.data.gradeCode.toUpperCase(),parsed.data.minScore,parsed.data.maxScore,
+       parsed.data.gradePoint,parsed.data.classification,actor.id]
+    );
+    await client.query('COMMIT');res.status(201).json({grade:created.rows[0]});
+  }catch(error:any){await client.query('ROLLBACK').catch(()=>undefined);if(error.code==='23505')return res.status(409).json({error:'GRADE_CODE_ALREADY_EXISTS'});next(error);}
+  finally{client.release();}
+});
+
+const publishSchema=z.object({semesterEnrollmentId:z.string().uuid()}).strict();
+academicRouter.post('/results/publish',requireAuth,requirePermission('academic.results.publish'),async(req,res,next)=>{
+  const parsed=publishSchema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'INVALID_RESULT_PUBLICATION'});
+  const actor=req.session.user!,client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const semester=await client.query(
+      `SELECT id,student_id,academic_year,semester_number FROM academic_semester_enrollments
+       WHERE id=$1 AND institution_id=$2 FOR UPDATE`,
+      [parsed.data.semesterEnrollmentId,actor.institutionId]
+    );
+    if(!semester.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'SEMESTER_ENROLLMENT_NOT_FOUND'});}
+    const st=semester.rows[0];
+    const already=await client.query(
+      'SELECT 1 FROM academic_course_enrollments ce JOIN academic_course_results cr ON cr.course_enrollment_id=ce.id WHERE ce.institution_id=$1 AND ce.semester_enrollment_id=$2 LIMIT 1',
+      [actor.institutionId,st.id]
+    );
+    if(already.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'ACADEMIC_RESULTS_ALREADY_PUBLISHED'});}
+    const courses=await client.query(
+      `SELECT ce.id AS enrollment_id,ce.offering_id,c.course_code,c.course_name,c.credit_units::text
+       FROM academic_course_enrollments ce
+       JOIN academic_course_offerings o ON o.id=ce.offering_id AND o.institution_id=ce.institution_id
+       JOIN academic_courses c ON c.id=o.course_id AND c.institution_id=o.institution_id
+       WHERE ce.institution_id=$1 AND ce.semester_enrollment_id=$2 AND ce.status='enrolled'
+       ORDER BY c.course_code FOR UPDATE OF ce`,
+      [actor.institutionId,st.id]
+    );
+    if(!courses.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'NO_ENROLLED_COURSES'});}
+    const grades=await client.query(
+      'SELECT grade_code,min_score,max_score,grade_point,classification FROM academic_grading_scales WHERE institution_id=$1 ORDER BY min_score',
+      [actor.institutionId]
+    );
+    if(!grades.rowCount||Number(grades.rows[0].min_score)!==0||
+       Number(grades.rows[grades.rows.length-1].max_score)!==100||
+       grades.rows.some((g:any,i:number)=>i>0&&Number(g.min_score)>Number(grades.rows[i-1].max_score)+0.01)){
+      await client.query('ROLLBACK');return res.status(409).json({error:'GRADING_SCALE_MUST_COVER_0_TO_100_WITHOUT_GAPS'});
+    }
+    const published=[];
+    for(const course of courses.rows){
+      const components=await client.query(
+        'SELECT id,component_type,max_score,weight_percent FROM academic_assessment_components WHERE institution_id=$1 AND offering_id=$2 ORDER BY created_at',
+        [actor.institutionId,course.offering_id]
+      );
+      if(!components.rowCount||Math.abs(components.rows.reduce((sum:number,c:any)=>sum+Number(c.weight_percent),0)-100)>0.01){
+        await client.query('ROLLBACK');return res.status(409).json({error:'ASSESSMENT_WEIGHTS_MUST_TOTAL_100',courseCode:course.course_code});
+      }
+      const marks=await client.query(
+        `SELECT m.component_id,m.score,ac.max_score,ac.weight_percent,ac.component_type
+         FROM academic_marks m JOIN academic_assessment_components ac
+          ON ac.id=m.component_id AND ac.offering_id=m.offering_id AND ac.institution_id=m.institution_id
+         WHERE m.institution_id=$1 AND m.course_enrollment_id=$2`,
+        [actor.institutionId,course.enrollment_id]
+      );
+      if(marks.rowCount!==components.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'ALL_ASSESSMENT_MARKS_REQUIRED',courseCode:course.course_code});}
+      if(marks.rows.some((m:any)=>m.component_type==='final_exam')){
+        const status=await semesterFinancialStatus(client,actor.institutionId,st.student_id,st.academic_year,Number(st.semester_number));
+        const override=await client.query(
+          `SELECT 1 FROM finance_fee_overrides WHERE institution_id=$1 AND student_id=$2
+           AND academic_year=$3 AND semester_number=$4 AND override_scope='exam_eligibility' LIMIT 1`,
+          [actor.institutionId,st.student_id,st.academic_year,st.semester_number]
+        );
+        if(!status||!status.schoolFeeSatisfied||(!status.paidInFull&&!override.rowCount)){
+          await client.query('ROLLBACK');return res.status(402).json({error:'EXAM_ELIGIBILITY_REQUIRED',courseCode:course.course_code});
+        }
+      }
+      const total=marks.rows.reduce((sum:number,m:any)=>sum+(Number(m.score)/Number(m.max_score))*Number(m.weight_percent),0);
+      const grade=grades.rows.find((g:any)=>total>=Number(g.min_score)&&total<=Number(g.max_score));
+      if(!grade){await client.query('ROLLBACK');return res.status(409).json({error:'GRADE_NOT_CONFIGURED_FOR_RESULT',courseCode:course.course_code,totalScore:total});}
+      const saved=await client.query(
+        `INSERT INTO academic_course_results(institution_id,course_enrollment_id,total_score,grade_code,grade_point,classification,published_by)
+         VALUES($1,$2,$3,$4,$5,$6,$7)
+         RETURNING id,total_score::text,grade_code,grade_point::text,classification,published_at`,
+        [actor.institutionId,course.enrollment_id,Number(total.toFixed(2)),grade.grade_code,grade.grade_point,grade.classification,actor.id]
+      );
+      published.push({courseCode:course.course_code,courseName:course.course_name,...saved.rows[0]});
+    }
+    await client.query(
+      `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
+       VALUES($1,$2,'academic.results.published','academic_semester_enrollment',$3,$4::jsonb)`,
+      [actor.institutionId,actor.id,st.id,JSON.stringify({studentId:st.student_id,academicYear:st.academic_year,
+        semesterNumber:st.semester_number,courses:published.map((x:any)=>({courseCode:x.courseCode,totalScore:x.total_score,grade:x.grade_code}))})]
+    );
+    await client.query('COMMIT');
+    res.status(201).json({results:published});
+  }catch(error:any){await client.query('ROLLBACK').catch(()=>undefined);if(error.code==='23505')return res.status(409).json({error:'ACADEMIC_RESULTS_ALREADY_PUBLISHED'});next(error);}
+  finally{client.release();}
+});
+
+academicRouter.get('/transcripts/:studentId',requireAuth,requirePermission('academic.results.read'),async(req,res,next)=>{
+  const id=z.string().uuid().safeParse(req.params.studentId);
+  if(!id.success)return res.status(400).json({error:'INVALID_STUDENT_ID'});
+  const actor=req.session.user!;
+  if(actor.roleCodes.includes('student')&&actor.studentId!==id.data)return res.status(404).json({error:'STUDENT_NOT_FOUND'});
+  try{
+    const result=await pool.query(
+      `SELECT s.nemahai_student_id,s.registration_number,s.nactvet_number,
+              concat_ws(' ',s.first_name,s.middle_name,s.last_name) AS student_name,
+              e.academic_year,e.semester_number,e.year_of_study,c.course_code,c.course_name,c.credit_units,
+              r.total_score::text,r.grade_code,r.grade_point::text,r.classification,r.published_at
+       FROM student_records s
+       JOIN academic_semester_enrollments e ON e.student_id=s.id AND e.institution_id=s.institution_id
+       JOIN academic_course_enrollments ce ON ce.semester_enrollment_id=e.id AND ce.institution_id=e.institution_id
+       JOIN academic_course_offerings o ON o.id=ce.offering_id AND o.institution_id=ce.institution_id
+       JOIN academic_courses c ON c.id=o.course_id AND c.institution_id=o.institution_id
+       JOIN academic_course_results r ON r.course_enrollment_id=ce.id AND r.institution_id=ce.institution_id
+       WHERE s.id=$1 AND s.institution_id=$2
+       ORDER BY e.academic_year,e.semester_number,c.course_code`,
+      [id.data,actor.institutionId]
+    );
+    if(!result.rowCount)return res.json({transcript:[],student:null});
+    const rows=result.rows;
+    res.json({student:{studentId:rows[0].nemahai_student_id,registrationNumber:rows[0].registration_number,
+      nactvetNumber:rows[0].nactvet_number,fullName:rows[0].student_name},
+      transcript:rows.map((r:any)=>({academicYear:r.academic_year,semesterNumber:Number(r.semester_number),
+        yearOfStudy:Number(r.year_of_study),courseCode:r.course_code,courseName:r.course_name,
+        creditUnits:r.credit_units,totalScore:r.total_score,grade:r.grade_code,gradePoint:r.grade_point,
+        classification:r.classification,publishedAt:r.published_at}))});
+  }catch(error){next(error);}
+});
