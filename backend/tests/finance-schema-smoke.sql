@@ -246,6 +246,30 @@ BEGIN
       )) <> 11 THEN
     RAISE EXCEPTION 'Identity and organization tenant ownership constraints were not created';
   END IF;
+  IF (SELECT COUNT(*) FROM information_schema.tables
+      WHERE table_schema='public' AND table_name IN
+       ('academic_courses','academic_course_offerings','academic_course_enrollments',
+        'academic_assessment_components','academic_marks','academic_mark_events',
+        'academic_grading_scales','academic_course_results')) <> 8 THEN
+    RAISE EXCEPTION 'Academic course, assessment, marks and result tables are incomplete';
+  END IF;
+  IF (SELECT COUNT(*) FROM information_schema.tables
+      WHERE table_schema='public' AND table_name IN
+       ('certificate_clearance_templates','certificate_requests','certificate_clearances','certificate_request_events')) <> 4 THEN
+    RAISE EXCEPTION 'Certificate clearance and NACTVET tracking tables are incomplete';
+  END IF;
+  IF (SELECT COUNT(*) FROM pg_trigger
+      WHERE tgname IN ('academic_mark_events_no_update_delete','academic_course_results_no_update_delete',
+                       'certificate_request_events_no_update_delete') AND NOT tgisinternal) <> 3 THEN
+    RAISE EXCEPTION 'Academic history, published results and certificate events must be append-only';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions WHERE code IN
+      ('academic.courses.manage','academic.marks.manage','academic.grading.manage',
+       'academic.results.read','academic.results.publish','certificates.templates.manage',
+       'certificates.requests.create','certificates.requests.read','certificates.clearance.review',
+       'certificates.requests.approve','certificates.requests.submit','certificates.external.verify')) <> 12 THEN
+    RAISE EXCEPTION 'Academic Records and Certificate Tracking permissions are incomplete';
+  END IF;
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'user_roles'
