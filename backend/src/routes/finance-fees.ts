@@ -128,8 +128,10 @@ financeFeesRouter.post('/assessments', requireAuth, requirePermission('finance.f
   if (!parsed.success) return res.status(400).json({ error: 'INVALID_FEE_ASSESSMENT_INPUT' });
   const actor = req.session.user!;
   if (!await requireFinanceDepartment(req, res)) return;
+  const client = await pool.connect();
   try {
-    const eligible = await pool.query(
+    await client.query('BEGIN');
+    const eligible = await client.query(
       `SELECT s.id, fs.id AS fee_schedule_id, fs.amount::text AS amount,
               fs.due_date, fs.programme_name, fs.cohort_year,
               p.programme_name AS student_programme, p.cohort_year AS student_cohort
@@ -139,22 +141,25 @@ financeFeesRouter.post('/assessments', requireAuth, requirePermission('finance.f
        JOIN fee_schedules fs ON fs.id = $2 AND fs.institution_id = s.institution_id
          AND fs.status = 'active'
        WHERE s.id = $1 AND s.institution_id = $3
-         AND s.student_status IN ('enrolled', 'deferred')`,
+         AND s.student_status IN ('enrolled', 'deferred')
+       FOR UPDATE OF s`,
       [parsed.data.studentId, parsed.data.feeScheduleId, actor.institutionId]
     );
     if (!eligible.rowCount) {
-      const student = await pool.query(
+      const student = await client.query(
         'SELECT 1 FROM student_records WHERE id = $1 AND institution_id = $2',
         [parsed.data.studentId, actor.institutionId]
       );
+      await client.query('ROLLBACK');
       if (!student.rowCount) return res.status(404).json({ error: 'STUDENT_NOT_FOUND' });
       return res.status(404).json({ error: 'ACTIVE_FEE_SCHEDULE_NOT_FOUND' });
     }
     const row = eligible.rows[0];
     if (row.student_programme !== row.programme_name || Number(row.student_cohort) !== Number(row.cohort_year)) {
+      await client.query('ROLLBACK');
       return res.status(409).json({ error: 'STUDENT_DOES_NOT_MATCH_FEE_SCHEDULE' });
     }
-    const result = await pool.query(
+    const result = await client.query(
       `INSERT INTO student_fee_assessments
          (institution_id, student_id, fee_schedule_id, amount_due, due_date, created_by)
        VALUES ($1,$2,$3,$4,$5,$6)
@@ -163,25 +168,26 @@ financeFeesRouter.post('/assessments', requireAuth, requirePermission('finance.f
        row.amount, row.due_date, actor.id]
     );
     const assessment = result.rows[0];
-    await pool.query(
+    await client.query(
       `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
        VALUES ($1,$2,'finance.fee_assessment.created','student_fee_assessment',$3,$4::jsonb)`,
       [actor.institutionId, actor.id, assessment.id, JSON.stringify({
         studentId: assessment.student_id, feeScheduleId: assessment.fee_schedule_id, amountDue: assessment.amount_due
       })]
     );
+    await client.query('COMMIT');
     res.status(201).json({ assessment: {
       id: assessment.id, studentId: assessment.student_id, feeScheduleId: assessment.fee_schedule_id,
       amountDue: assessment.amount_due, dueDate: assessment.due_date, createdAt: assessment.created_at
     } });
   } catch (error: any) {
+    await client.query('ROLLBACK').catch(() => undefined);
     if (error.code === '23505' && error.constraint === 'student_fee_assessments_student_schedule_unique') {
       return res.status(409).json({ error: 'FEE_SCHEDULE_ALREADY_ASSESSED' });
     }
     next(error);
-  }
+  } finally { client.release(); }
 });
-
 financeFeesRouter.get('/balances', requireAuth, requirePermission('finance.fees.read'), async (req, res, next) => {
   try {
     const actor = req.session.user!;
