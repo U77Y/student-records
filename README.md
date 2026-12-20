@@ -33,6 +33,7 @@ These documents collect institutional decisions before additional workflows are 
 - [Department Data Ownership & Field-Level Access Specification](docs/NEMAHAI_DEPARTMENT_DATA_OWNERSHIP_FIELD_LEVEL_ACCESS_SPECIFICATION.md)
 - [Canonical Data Dictionary & Field Catalogue](docs/NEMAHAI_CANONICAL_DATA_DICTIONARY_FIELD_CATALOGUE.md)
 - [Entity Relationships & Business Data Lifecycle Specification](docs/NEMAHAI_ENTITY_RELATIONSHIPS_BUSINESS_DATA_LIFECYCLE_SPECIFICATION.md)
+- [Database Constraints, Indexing & Transaction Integrity Specification](docs/NEMAHAI_DATABASE_CONSTRAINTS_INDEXING_TRANSACTION_INTEGRITY_SPECIFICATION.md)
 
 - [Finance requirements discovery checklist](docs/NEMAHAI_FINANCE_DISCOVERY_CHECKLIST.md)
 - [Department Workflow Specifications — Batch 1 (Administration, Finance, Admissions & Registry, Academic, Examinations)](docs/NEMAHAI_DEPARTMENT_WORKFLOW_SPECIFICATIONS_BATCH_1_ADMIN_FINANCE_REGISTRY_ACADEMIC_EXAMINATIONS.md)
