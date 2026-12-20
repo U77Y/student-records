@@ -299,7 +299,7 @@ financeRouter.post('/payments', requireAuth, requirePermission('finance.payments
     await client.query(
       `INSERT INTO finance_payment_events (institution_id, payment_id, actor_user_id, event_type, details)
        VALUES ($1,$2,$3,'submitted',$4::jsonb)`,
-      [actor.institutionId, payment.id, actor.id, JSON.stringify({ status: 'pending' })]
+      [actor.institutionId, payment.id, actor.id, JSON.stringify({ status: 'pending', payerName: payment.payer_name })]
     );
     await client.query(
       `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
