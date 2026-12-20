@@ -44,14 +44,14 @@ async function seedUsers() {
     [institutionId]
   )).rows[0].id;
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','mfa.reset.review_staff')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','mfa.reset.review_staff')"
   );
-  assert.equal(grants.rows.length, 7, 'Finance payments, fees and MFA recovery permissions must exist after migrations');
+  assert.equal(grants.rows.length, 12, 'Finance fees, academic semester/exam and MFA permissions must exist after migrations');
   for (const grant of grants.rows) {
     if (['finance.payments.read','finance.payments.create','finance.fees.read'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRoleId, grant.id]);
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
-    } else if (['finance.payments.review','finance.fees.manage','finance.fees.adjust'].includes(grant.code)) {
+    } else if (['finance.payments.review','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
     } else {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRoleId, grant.id]);
@@ -320,6 +320,26 @@ try {
   await hodPage.locator('#financeFeeBalances').getByText('BROWSER-STUDENT-001').waitFor();
   assert.ok((await hodPage.locator('#financeFeeBalances').innerText()).includes('1,800,000'),
     'Fee assessment should appear in the student balance workspace');
+  await hodPage.locator('#feeProgrammePlanAdd').click();
+  await hodPage.locator('input[name="programmeName"]').fill('Diploma in Nursing');
+  await hodPage.locator('input[name="cohortYear"]').fill('2026');
+  await hodPage.locator('input[name="academicYear"]').fill('2026/2027');
+  await hodPage.locator('input[name="totalTuition"]').fill('1800000');
+  await hodPage.locator('input[name="schoolFeePerSemester"]').fill('100000');
+  await hodPage.locator('.modal form button').click();
+  await hodPage.locator('#financeProgrammePlans').getByText('1,800,000').waitFor();
+  await hodPage.locator('[data-page="academics"]').click();
+  await hodPage.locator('#academicStudentSelect').waitFor();
+  await hodPage.locator('#academicStudentSelect').selectOption(studentId);
+  await hodPage.locator('#academicYear').fill('2026/2027');
+  await hodPage.locator('#academicSemester').selectOption('1');
+  await hodPage.locator('#academicYearOfStudy').fill('1');
+  await hodPage.locator('#academicRegister').click();
+  await hodPage.locator('#academicEligibility').getByText('Financial clearance').waitFor();
+  const academicStatus = await hodPage.locator('#academicEligibility').innerText();
+  assert.ok(academicStatus.includes('50%'), 'Academic semester account must apply the 50% first-semester tuition rule');
+  assert.ok(academicStatus.includes('1,675,000'), 'Previous unpaid fees must carry into the new semester and remain visible');
+  assert.ok(academicStatus.includes('BLOCKED'), 'Unpaid cumulative fees must block Exam Number and Exam Slip eligibility');
   await hodPage.locator('#financeSearch').fill('BROWSER-REF-001');
   await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
   await hodPage.locator('tr').filter({ hasText: 'BROWSER-REF-001' }).locator('[data-finance-review]').click();
