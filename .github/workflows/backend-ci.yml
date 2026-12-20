@@ -102,9 +102,9 @@ jobs:
           APP_ORIGIN: http://localhost:4000
           PORT: 4000
         run: |
-          npm run dev > /tmp/nemahai-dev.log 2>&1 &
+          setsid npm run dev > /tmp/nemahai-dev.log 2>&1 &
           DEV_PID=$!
-          trap 'kill "$DEV_PID" 2>/dev/null || true' EXIT
+          trap 'kill -- -"$DEV_PID" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 40); do
             if curl -fsS http://localhost:4000/api/health > /tmp/nemahai-health.json; then
               break
@@ -117,7 +117,7 @@ jobs:
           done
           grep -q '"status":"ok","database":"connected"' /tmp/nemahai-health.json
           curl -fsS http://localhost:4000/ | grep -qi 'NEMAHAI'
-          kill "$DEV_PID" 2>/dev/null || true
+          kill -- -"$DEV_PID" 2>/dev/null || true
           wait "$DEV_PID" 2>/dev/null || true
       - name: Run Finance API integration tests
         run: NODE_ENV=test npm run test:finance-integration
