@@ -112,10 +112,12 @@ async function loadFinanceFees(){
   const canManage=apiUser?.permissions?.includes('finance.fees.manage');
   schedulesHost.innerHTML=financeFeeSchedules.length?table(['Programme','Cohort','Academic year','Fee','Amount (TZS)','Due date'],financeFeeSchedules.map(x=>'<tr><td>'+esc(x.programmeName)+'</td><td>'+esc(x.cohortYear)+'</td><td>'+esc(x.academicYear)+'</td><td><b>'+esc(x.feeName)+'</b> <span class="muted">('+esc(x.feeCode)+')</span></td><td>'+money(x.amount)+'</td><td>'+esc(x.dueDate||'—')+'</td></tr>')):'<p class="muted">No active fee schedules have been configured.</p>';
   const balances=balancesResult.balances||[];
-  balancesHost.innerHTML=balances.length?table(['Registration','Student','Programme','Assessed (TZS)','Verified paid (TZS)','Debit adj.','Credit adj.','Outstanding (TZS)','Actions'],balances.map(x=>'<tr><td><b>'+esc(x.registrationNumber)+'</b></td><td>'+esc(x.fullName)+'</td><td>'+esc(x.programmeName||'—')+'</td><td>'+money(x.assessedAmount)+'</td><td>'+money(x.verifiedPaidAmount)+'</td><td>'+money(x.debitAdjustments)+'</td><td>'+money(x.creditAdjustments)+'</td><td><b>'+money(x.balance)+'</b></td><td>'+(canManage?'<button class="btn small" data-fee-assess="'+esc(x.studentId)+'">Assess fee</button> ':'')+(apiUser?.permissions?.includes('finance.fees.adjust')?'<button class="btn small" data-fee-adjust="'+esc(x.studentId)+'">Adjust</button>':'')+'</td></tr>')):'<p class="muted">No assessed student fee balances match this search.</p>';
+  balancesHost.innerHTML=balances.length?table(['Registration','Student','Programme','Assessed (TZS)','Verified paid (TZS)','Debit adj.','Credit adj.','Outstanding (TZS)','Actions'],balances.map(x=>'<tr><td><b>'+esc(x.registrationNumber)+'</b></td><td>'+esc(x.fullName)+'</td><td>'+esc(x.programmeName||'—')+'</td><td>'+money(x.assessedAmount)+'</td><td>'+money(x.verifiedPaidAmount)+'</td><td>'+money(x.debitAdjustments)+'</td><td>'+money(x.creditAdjustments)+'</td><td><b>'+money(x.balance)+'</b></td><td>'+(canManage?'<button class="btn small" data-fee-assess="'+esc(x.studentId)+'">Assess fee</button> ':'')+(apiUser?.permissions?.includes('finance.fees.adjust')?'<button class="btn small" data-fee-adjust="'+esc(x.studentId)+'">Adjust</button>':'')+(apiUser?.permissions?.includes('finance.fees.override')?'<button class="btn small" data-exam-number-override="'+esc(x.studentId)+'">Allow Exam ID</button><button class="btn small" data-exam-eligibility-override="'+esc(x.studentId)+'">Allow exam sitting</button>':'')+'</td></tr>')):'<p class="muted">No assessed student fee balances match this search.</p>';
   schedulesHost.querySelectorAll('[data-fee-archive]').forEach(button=>button.addEventListener('click',()=>{}));
   balancesHost.querySelectorAll('[data-fee-assess]').forEach(button=>button.addEventListener('click',()=>assessStudentFee(button.dataset.feeAssess)));
   balancesHost.querySelectorAll('[data-fee-adjust]').forEach(button=>button.addEventListener('click',()=>adjustStudentFee(button.dataset.feeAdjust)));
+  balancesHost.querySelectorAll('[data-exam-number-override]').forEach(button=>button.addEventListener('click',()=>approveFinanceExamOverride(button.dataset.examNumberOverride,'exam_number')));
+  balancesHost.querySelectorAll('[data-exam-eligibility-override]').forEach(button=>button.addEventListener('click',()=>approveFinanceExamOverride(button.dataset.examEligibilityOverride,'exam_eligibility')));
   const addScheduleButton=$('#feeScheduleAdd');if(addScheduleButton)addScheduleButton.onclick=addFeeSchedule;
   const addPlanButton=$('#feeProgrammePlanAdd');if(addPlanButton)addPlanButton.onclick=addProgrammeFeePlan;
   const assessStudentButton=$('#feeAssessStudent');if(assessStudentButton)assessStudentButton.onclick=selectStudentForFeeAssessment;
@@ -164,6 +166,16 @@ function assessStudentFee(studentId){
    await api('/finance/fees/assessments',{method:'POST',body:JSON.stringify({studentId,feeScheduleId:fd.feeScheduleId})});
    $('#modalRoot').innerHTML='';toast('Student fee assessed');await loadFinanceFees();
   }catch(error){toast(error.message==='FEE_SCHEDULE_ALREADY_ASSESSED'?'This fee schedule is already assessed to this student.':error.message==='STUDENT_DOES_NOT_MATCH_FEE_SCHEDULE'?'The schedule programme or cohort does not match this student.':error.message==='ACTIVE_FEE_SCHEDULE_NOT_FOUND'?'The fee schedule is no longer active.':'Could not assess fee.')}
+ });
+}
+function approveFinanceExamOverride(studentId,overrideScope){
+ if(!apiUser?.permissions?.includes('finance.fees.override'))return toast('Only authorised Finance HOD can approve exam exceptions');
+ const fields='<form><div class="field"><label>Academic year</label><input name="academicYear" placeholder="2026/2027" pattern="[0-9]{4}/[0-9]{4}" required></div><div class="field"><label>Semester</label><select name="semesterNumber"><option value="1">Semester 1</option><option value="2">Semester 2</option><option value="3">Semester 3 / final</option></select></div><div class="field"><label>Reason for exception (required)</label><textarea name="reason" minlength="10" maxlength="500" required></textarea></div><div class="notice">This approval is permanently audited. It does not waive the mandatory school fee or the full-payment limit for printing an Exam Slip.</div><button class="btn primary">Approve exception</button></form>';
+ openModal(overrideScope==='exam_number'?'Approve Exam Number exception':'Approve exam sitting exception',fields,async fd=>{
+  try{
+   await api('/finance/fees/overrides',{method:'POST',body:JSON.stringify({...fd,studentId,semesterNumber:Number(fd.semesterNumber),overrideScope})});
+   $('#modalRoot').innerHTML='';toast('Finance exception approved and audited');await loadFinanceFees();
+  }catch(error){toast(error.message==='SEMESTER_ENROLLMENT_NOT_FOUND'?'Register the student in this semester first.':'Could not approve Finance exception.')}
  });
 }
 function adjustStudentFee(studentId){
