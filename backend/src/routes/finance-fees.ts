@@ -82,6 +82,9 @@ financeFeesRouter.post('/schedules', requireAuth, requirePermission('finance.fee
   const parsed = scheduleSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'INVALID_FEE_SCHEDULE_INPUT' });
   const actor = req.session.user!;
+  if (['TUITION','SCHOOL_FEE','SCHOOLFEE','SCHOOL FEE'].includes(parsed.data.feeCode)) {
+    return res.status(409).json({ error: 'PROGRAMME_FEE_PLAN_REQUIRED_FOR_TUITION_AND_SCHOOL_FEE' });
+  }
   if (!await requireFinanceDepartment(req, res)) return;
   try {
     const result = await pool.query(
