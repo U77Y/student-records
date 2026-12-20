@@ -121,7 +121,7 @@ studentsRouter.post('/', requireAuth, requirePermission('students.create'), asyn
          (institution_id, registration_number, nactvet_number, first_name, middle_name, last_name,
           student_status, created_by, updated_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8)
-       RETURNING id`,
+       RETURNING id,nemahai_student_id`,
       [actor.institutionId, parsed.data.registrationNumber, parsed.data.nactvetNumber || null,
        parsed.data.firstName, parsed.data.middleName || null, parsed.data.lastName, parsed.data.studentStatus, actor.id]
     );
@@ -136,7 +136,7 @@ studentsRouter.post('/', requireAuth, requirePermission('students.create'), asyn
     await client.query(
       `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
        VALUES ($1,$2,'student.registered','student',$3,$4::jsonb)`,
-      [actor.institutionId, actor.id, studentId, JSON.stringify({ registrationNumber: parsed.data.registrationNumber, nactvetNumber: parsed.data.nactvetNumber || null })]
+      [actor.institutionId, actor.id, studentId, JSON.stringify({ registrationNumber: parsed.data.registrationNumber, nemahaiStudentId: inserted.rows[0].nemahai_student_id, nactvetNumber: parsed.data.nactvetNumber || null })]
     );
     const result = await client.query(
       `${studentSelect} WHERE s.id = $1 AND s.institution_id = $2`,
