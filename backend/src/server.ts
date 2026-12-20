@@ -14,6 +14,7 @@ import { financeFeesRouter } from './routes/finance-fees';
 import { studentsRouter } from './routes/students';
 import { academicRouter } from './routes/academic';
 import { studentPortalRouter } from './routes/student-portal';
+import { certificatesRouter } from './routes/certificates';
 
 const app = express();
 const PgSession = connectPgSimple(session);
@@ -101,6 +102,7 @@ app.use('/api/finance', financeRouter);
 app.use('/api/students', studentsRouter);
 app.use('/api/academic', academicRouter);
 app.use('/api/student-portal', studentPortalRouter);
+app.use('/api/certificates', certificatesRouter);
 
 app.use((_req, res) => res.status(404).json({ error: 'NOT_FOUND' }));
 app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
