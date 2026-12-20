@@ -159,6 +159,17 @@ academicRouter.post('/enrollments',requireAuth,requirePermission('academic.enrol
     if(student.rows[0].student_status!=='enrolled'){
       await client.query('ROLLBACK');return res.status(409).json({error:'STUDENT_NOT_ACTIVE'});
     }
+    if(parsed.data.semesterNumber>1){
+      const previous=await client.query(
+        `SELECT 1 FROM academic_semester_enrollments WHERE institution_id=$1 AND student_id=$2
+         AND academic_year=$3 AND semester_number=$4 AND status<>'withdrawn'`,
+        [actor.institutionId,parsed.data.studentId,parsed.data.academicYear,parsed.data.semesterNumber-1]
+      );
+      if(!previous.rowCount){await client.query('ROLLBACK');return res.status(409).json({
+        error:'PREVIOUS_SEMESTER_REGISTRATION_REQUIRED',
+        message:'Register the previous semester first so its tuition installment and any unpaid debt remain on the student account.'
+      });}
+    }
     const plan=await client.query(
       `SELECT id,total_tuition::text,school_fee_per_semester::text
        FROM fee_programme_plans
