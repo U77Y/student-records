@@ -212,8 +212,8 @@ try {
 
   const decimalStatuses = await staffPage.evaluate(async studentId => {
     const payloads = [
-      { studentId, amount: 0.1, paymentMethod: 'other', paymentDate: '2026-12-19' },
-      { studentId, amount: 0.2, paymentMethod: 'other', paymentDate: '2026-12-19' }
+      { studentId, payerName: 'Decimal Test Payer', amount: 0.1, paymentMethod: 'other', paymentDate: '2026-12-19' },
+      { studentId, payerName: 'Decimal Test Payer', amount: 0.2, paymentMethod: 'other', paymentDate: '2026-12-19' }
     ];
     const statuses = [];
     for (const payload of payloads) {
@@ -359,6 +359,7 @@ try {
   await hodPage.locator('#financeSearch').fill('');
   await hodPage.locator('[data-action="finance-add-payment"]').click();
   await hodPage.locator('#financeStudentSelect').selectOption(studentId);
+  await hodPage.locator('input[name="payerName"]').fill('HOD Test Payer');
   await hodPage.locator('input[name="amount"]').fill('99000');
   await hodPage.locator('select[name="paymentMethod"]').selectOption('bank');
   await hodPage.locator('input[name="paymentReference"]').fill('BROWSER-HOD-SELF-REF');
