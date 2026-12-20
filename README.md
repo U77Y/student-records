@@ -63,6 +63,7 @@ These documents collect institutional decisions before additional workflows are 
 - [Department-based user management and RBAC baseline](docs/NEMAHAI_DEPARTMENT_USER_MANAGEMENT_RBAC.md)
 - [Institutional Governance, Project Management & Requirements Traceability discovery checklist](docs/NEMAHAI_INSTITUTIONAL_GOVERNANCE_PROJECT_REQUIREMENTS_TRACEABILITY_DISCOVERY_CHECKLIST.md)
 - [Backup and restore runbook draft](backend/docs/backup-and-restore.md)
+- [Backup, Restore & Disaster Recovery Strategy](docs/NEMAHAI_BACKUP_RESTORE_DISASTER_RECOVERY_STRATEGY.md)
 - [Business Process Mapping & Workflow Specifications discovery checklist](docs/NEMAHAI_BUSINESS_PROCESS_MAPPING_WORKFLOW_SPECIFICATIONS_DISCOVERY_CHECKLIST.md)
 
 ## Important limitations — NOT production-ready
