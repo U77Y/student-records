@@ -83,6 +83,7 @@ CREATE TABLE academic_marks (
   entered_by UUID NOT NULL,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT academic_marks_identity_unique UNIQUE(institution_id,course_enrollment_id,component_id),
+  CONSTRAINT academic_marks_id_tenant_unique UNIQUE(id,institution_id),
   CONSTRAINT academic_marks_enrollment_offering_fk FOREIGN KEY(course_enrollment_id,offering_id,institution_id)
     REFERENCES academic_course_enrollments(id,offering_id,institution_id) ON DELETE RESTRICT,
   CONSTRAINT academic_marks_component_offering_fk FOREIGN KEY(component_id,offering_id,institution_id)
@@ -93,12 +94,14 @@ CREATE TABLE academic_marks (
 CREATE TABLE academic_mark_events (
   id BIGSERIAL PRIMARY KEY,
   institution_id UUID NOT NULL REFERENCES institutions(id),
-  mark_id UUID NOT NULL REFERENCES academic_marks(id) ON DELETE RESTRICT,
+  mark_id UUID NOT NULL,
   old_score NUMERIC(7,2),
   new_score NUMERIC(7,2) NOT NULL,
   reason VARCHAR(500) NOT NULL CHECK(length(trim(reason)) >= 5),
   actor_user_id UUID NOT NULL,
   recorded_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT academic_mark_events_mark_tenant_fk FOREIGN KEY(mark_id,institution_id)
+    REFERENCES academic_marks(id,institution_id) ON DELETE RESTRICT,
   CONSTRAINT academic_mark_events_actor_tenant_fk FOREIGN KEY(actor_user_id,institution_id)
     REFERENCES users(id,institution_id) ON DELETE RESTRICT
 );
