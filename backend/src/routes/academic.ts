@@ -337,8 +337,8 @@ academicRouter.post('/exam-numbers/:id/print',requireAuth,requirePermission('aca
       printedAt:event.rows[0].printed_at,printCount:count.rows[0].print_count,
       studentId:row.nemahai_student_id,registrationNumber:row.registration_number,
       nactvetNumber:row.nactvet_number,
-      fullName:[row.first_name,row.middle_name,row.last_name].filter(Boolean).join(' '),
-      programmeName:row.programme_name,campusName:row.campus_name,
+      fullName:row.student_name,programmeName:row.programme_name,campusName:row.campus_name,
+      yearOfStudy:Number(row.year_of_study),
       academicYear:row.academic_year,semesterNumber:Number(row.semester_number),
       requiredPaymentLimit:status.requiredPaymentLimit,verifiedPaidAmount:status.verifiedPaidAmount
     }});
