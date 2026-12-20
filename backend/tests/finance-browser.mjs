@@ -43,12 +43,20 @@ async function seedUsers() {
     "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'admin', 'System Administrator') RETURNING id",
     [institutionId]
   )).rows[0].id;
+  const studentRoleId = (await pool.query(
+    "INSERT INTO roles (institution_id, code, name) VALUES ($1, 'student', 'Student') RETURNING id",
+    [institutionId]
+  )).rows[0].id;
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','mfa.reset.review_staff')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read','mfa.reset.review_staff','students.portal.manage','student.portal.access')"
   );
-  assert.equal(grants.rows.length, 12, 'Finance fees, academic semester/exam and MFA permissions must exist after migrations');
+  assert.equal(grants.rows.length, 14, 'Finance fees, academic semester/exam, Student Portal and MFA permissions must exist after migrations');
   for (const grant of grants.rows) {
-    if (['finance.payments.read','finance.payments.create','finance.fees.read'].includes(grant.code)) {
+    if (grant.code === 'student.portal.access') {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [studentRoleId, grant.id]);
+    } else if (grant.code === 'students.portal.manage') {
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRoleId, grant.id]);
+    } else if (['finance.payments.read','finance.payments.create','finance.fees.read'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRoleId, grant.id]);
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
     } else if (['finance.payments.review','finance.fees.manage','finance.fees.adjust','finance.fees.override','academic.enrollment.manage','academic.exam.issue','academic.exam.print','academic.exam.read'].includes(grant.code)) {
@@ -70,7 +78,7 @@ async function seedUsers() {
   const staffId = await makeUser('finance.browser.staff', staffRoleId);
   await makeUser('finance.browser.hod', hodRoleId);
   await makeUser('finance.browser.newhire', staffRoleId, true);
-  await makeUser('system.admin.browser', adminRoleId);
+  const adminId = await makeUser('system.admin.browser', adminRoleId);
   const studentId = (await pool.query(
     `INSERT INTO student_records
        (institution_id, registration_number, first_name, last_name, created_by, updated_by)
@@ -84,7 +92,7 @@ async function seedUsers() {
      VALUES ($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
     [institutionId, studentId, staffId]
   );
-  return studentId;
+  return { studentId, adminId };
 }
 
 async function waitFor(url) {
@@ -99,7 +107,7 @@ async function waitFor(url) {
 }
 
 try {
-  const studentId = await seedUsers();
+  const { studentId, adminId } = await seedUsers();
   apiProcess = spawn(process.execPath, ['dist/src/server.js'], {
     cwd: path.join(repoRoot, 'backend'),
     env: {
