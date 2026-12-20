@@ -482,6 +482,7 @@ try {
   assert.equal(submitted.response.status, 201, `Payment submission failed: ${JSON.stringify(submitted.data)}`);
   const paymentId = submitted.data.payment.id;
   assert.equal(submitted.data.payment.status, 'pending');
+  assert.equal(submitted.data.payment.payer_name, 'Integration Test Payer', 'Actual payer identity must be retained separately from the staff submitter');
 
   const invalidPrecision = await request('/api/finance/payments', {
     method: 'POST',
@@ -739,6 +740,7 @@ try {
   const history = await request(`/api/finance/payments/${paymentId}/events`, { cookie: hodCookie });
   assert.equal(history.response.status, 200);
   assert.deepEqual(history.data.events.map((event) => event.event_type), ['submitted', 'verified']);
+  assert.equal(history.data.events[0].details.payerName, 'Integration Test Payer', 'Payment event audit must retain the actual payer name');
 
   const ownSubmission = await request('/api/finance/payments', {
     method: 'POST',
