@@ -181,14 +181,14 @@ studentsRouter.patch('/:id', requireAuth, requirePermission('students.update'), 
       Number(before.cohort_year) !== parsed.data.cohortYear;
     if (placementChanged) {
       await client.query(
-        `UPDATE student_placements SET effective_to = NOW()
+        `UPDATE student_placements SET effective_to = clock_timestamp()
          WHERE student_id = $1 AND institution_id = $2 AND effective_to IS NULL`,
         [id.data, actor.institutionId]
       );
       await client.query(
         `INSERT INTO student_placements
            (institution_id, student_id, campus_name, programme_name, cohort_year, effective_from, created_by)
-         VALUES ($1,$2,$3,$4,$5,NOW(),$6)`,
+         VALUES ($1,$2,$3,$4,$5,clock_timestamp(),$6)`,
         [actor.institutionId, id.data, parsed.data.campusName, parsed.data.programmeName,
          parsed.data.cohortYear, actor.id]
       );
