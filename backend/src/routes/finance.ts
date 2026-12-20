@@ -17,8 +17,7 @@ function addMoney(left: string, right: string): string {
 }
 
 const paymentSchema = z.object({
-  studentReference: z.string().trim().min(1).max(100),
-  studentName: z.string().trim().min(2).max(180),
+  studentId: z.string().uuid(),
   amount: z.number().finite().positive().max(999999999999)
     .refine((value) => /^\d+(?:\.\d{1,2})?$/.test(String(value)), 'Amount must have no more than two decimal places'),
   paymentMethod: z.enum(['bank', 'mobile_money', 'cash', 'other']),
@@ -56,7 +55,7 @@ async function requireFinanceDepartment(req: any, res: any): Promise<string[] | 
 }
 
 const paymentSelect = `
-  SELECT p.id, p.student_reference, p.student_name, p.amount::text AS amount,
+  SELECT p.id, p.student_id, p.student_reference, p.student_name, p.amount::text AS amount,
          p.currency, p.payment_method, p.payment_reference, p.payment_date,
          p.evidence_url, p.notes, p.status, p.review_note, p.created_at,
          p.reviewed_at, submitter.full_name AS submitted_by_name,
@@ -65,6 +64,40 @@ const paymentSelect = `
   JOIN users submitter ON submitter.id = p.submitted_by AND submitter.institution_id = p.institution_id
   LEFT JOIN users reviewer ON reviewer.id = p.reviewed_by AND reviewer.institution_id = p.institution_id
 `;
+
+financeRouter.get('/students', requireAuth, requirePermission('finance.payments.create'), async (req, res, next) => {
+  try {
+    const actor = req.session.user!;
+    const departmentIds = await requireFinanceDepartment(req, res);
+    if (!departmentIds) return;
+    const query = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+    const result = await pool.query(
+      `SELECT s.id, s.registration_number, s.first_name, s.middle_name, s.last_name,
+              p.campus_name, p.programme_name, p.cohort_year
+       FROM student_records s
+       LEFT JOIN student_placements p
+         ON p.student_id = s.id AND p.institution_id = s.institution_id
+        AND p.effective_to IS NULL
+       WHERE s.institution_id = $1
+         AND s.student_status <> 'withdrawn'
+         AND ($2::text = '' OR s.registration_number ILIKE '%' || $2 || '%'
+              OR s.first_name ILIKE '%' || $2 || '%'
+              OR COALESCE(s.middle_name, '') ILIKE '%' || $2 || '%'
+              OR s.last_name ILIKE '%' || $2 || '%')
+       ORDER BY s.registration_number
+       LIMIT 30`,
+      [actor.institutionId, query]
+    );
+    res.json({ students: result.rows.map((row) => ({
+      id: row.id,
+      registrationNumber: row.registration_number,
+      fullName: [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' '),
+      campusName: row.campus_name,
+      programmeName: row.programme_name,
+      cohortYear: row.cohort_year === null ? null : Number(row.cohort_year)
+    })) });
+  } catch (error) { next(error); }
+});
 
 financeRouter.get('/summary', requireAuth, requirePermission('finance.payments.read'), async (req, res, next) => {
   try {
@@ -234,14 +267,26 @@ financeRouter.post('/payments', requireAuth, requirePermission('finance.payments
     const departmentIds = await financeDepartmentIds(actor.id, actor.institutionId);
     if (!departmentIds.length) return res.status(403).json({ error: 'FINANCE_DEPARTMENT_ASSIGNMENT_REQUIRED' });
     await client.query('BEGIN');
+    const studentResult = await client.query(
+      `SELECT registration_number, first_name, middle_name, last_name
+       FROM student_records
+       WHERE id = $1 AND institution_id = $2 AND student_status <> 'withdrawn'`,
+      [parsed.data.studentId, actor.institutionId]
+    );
+    if (!studentResult.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'STUDENT_NOT_FOUND' });
+    }
+    const student = studentResult.rows[0];
+    const studentName = [student.first_name, student.middle_name, student.last_name].filter(Boolean).join(' ');
     const created = await client.query(
       `INSERT INTO finance_payments
-       (institution_id, department_id, student_reference, student_name, amount, currency, payment_method,
+       (institution_id, department_id, student_id, student_reference, student_name, amount, currency, payment_method,
         payment_reference, payment_date, evidence_url, notes, submitted_by)
-       VALUES ($1,$2,$3,$4,$5,'TZS',$6,$7,$8,$9,$10,$11)
-       RETURNING id, student_reference, student_name, amount::text AS amount, currency,
+       VALUES ($1,$2,$3,$4,$5,$6,'TZS',$7,$8,$9,$10,$11,$12)
+       RETURNING id, student_id, student_reference, student_name, amount::text AS amount, currency,
                  payment_method, payment_reference, payment_date, evidence_url, notes, status, created_at`,
-      [actor.institutionId, departmentIds[0], parsed.data.studentReference, parsed.data.studentName,
+      [actor.institutionId, departmentIds[0], parsed.data.studentId, student.registration_number, studentName,
        parsed.data.amount, parsed.data.paymentMethod, parsed.data.paymentReference?.trim() || null,
        parsed.data.paymentDate, parsed.data.evidenceUrl || null, parsed.data.notes || null, actor.id]
     );
