@@ -162,6 +162,19 @@ async function waitForServer() {
 
 try {
   const fixtures = await seed();
+  const studentId = (await pool.query(
+    `INSERT INTO student_records
+       (institution_id, registration_number, first_name, last_name, created_by, updated_by)
+     VALUES ($1,'NEM-TEST-001','Integration','Student One',$2,$2)
+     RETURNING id`,
+    [fixtures.institution, fixtures.staffId]
+  )).rows[0].id;
+  await pool.query(
+    `INSERT INTO student_placements
+       (institution_id, student_id, campus_name, programme_name, cohort_year, created_by)
+     VALUES ($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
+    [fixtures.institution, studentId, fixtures.staffId]
+  );
 
   // Database-level tenant integrity: a Finance payment cannot combine an
   // institution with another institution's department or user.
@@ -393,13 +406,21 @@ try {
   const staffCookie = await login('finance.staff.test');
   const hodCookie = await login('finance.hod.test');
   const otherCookie = await login('ict.staff.test');
+  const registryLookup = await request('/api/finance/students?q=NEM-TEST-001', { cookie: staffCookie });
+  assert.equal(registryLookup.response.status, 200);
+  assert.equal(registryLookup.data.students[0].id, studentId, 'Finance student lookup must return the authoritative Registry record');
+  assert.equal(registryLookup.data.students[0].registrationNumber, 'NEM-TEST-001');
+  const missingRegistryStudent = await request('/api/finance/payments', {
+    method: 'POST', cookie: staffCookie,
+    body: { studentId: '00000000-0000-4000-8000-000000000001', amount: 1000, paymentMethod: 'cash', paymentDate: '2026-12-18' }
+  });
+  assert.equal(missingRegistryStudent.response.status, 404, 'Finance must reject a student ID not present in the institution Registry');
 
   const submitted = await request('/api/finance/payments', {
     method: 'POST',
     cookie: staffCookie,
     body: {
-      studentReference: 'NEM-TEST-001',
-      studentName: 'Integration Student One',
+      studentId,
       amount: 250000,
       paymentMethod: 'bank',
       paymentReference: 'BANK-TEST-REF-001',
@@ -415,8 +436,7 @@ try {
     method: 'POST',
     cookie: staffCookie,
     body: {
-      studentReference: 'NEM-TEST-INVALID-PRECISION',
-      studentName: 'Invalid Precision Student',
+      studentId,
       amount: 125.678,
       paymentMethod: 'cash',
       paymentDate: '2026-12-18'
@@ -428,8 +448,7 @@ try {
     method: 'POST',
     cookie: staffCookie,
     body: {
-      studentReference: 'NEM-TEST-002',
-      studentName: 'Integration Student Two',
+      studentId,
       amount: 100000,
       paymentMethod: 'bank',
       paymentReference: 'BANK-TEST-REF-001',
@@ -479,8 +498,7 @@ try {
     method: 'POST',
     cookie: hodCookie,
     body: {
-      studentReference: 'NEM-TEST-HOD-001',
-      studentName: 'HOD Own Submission',
+      studentId,
       amount: 50000,
       paymentMethod: 'cash',
       paymentDate: '2026-12-18'
@@ -498,8 +516,7 @@ try {
     method: 'POST',
     cookie: staffCookie,
     body: {
-      studentReference: 'NEM-TEST-PAGE-002',
-      studentName: 'Pagination Test Student',
+      studentId,
       amount: 75000,
       paymentMethod: 'cash',
       paymentDate: '2026-12-18'
@@ -534,8 +551,7 @@ try {
     method: 'POST',
     cookie: staffCookie,
     body: {
-      studentReference: 'NEM-TEST-003',
-      studentName: 'Integration Student Three',
+      studentId,
       amount: 75000,
       paymentMethod: 'mobile_money',
       paymentReference: 'MOBILE-TEST-REF-003',
@@ -1102,7 +1118,7 @@ try {
   assert.equal(ownerAfterMfaDisable.response.status, 200, 'MFA disable must restore password-only login');
 
   console.log('Finance API integration tests: PASS');
-  console.log('Covered: authentication, payment submission, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
+  console.log('Covered: authentication, Registry-backed Finance student lookup and payment linking, invalid/cross-tenant student rejection, duplicate reference, role/department access, tenant isolation for payment lists/history/reviews, server-side search, pagination, filtered Finance summary, verified-only revenue calculation, HOD verification, self-review prevention, rejection reason, event history and audit log.');
 } finally {
   if (server && server.exitCode === null) {
     server.kill('SIGTERM');
