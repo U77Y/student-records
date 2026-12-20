@@ -343,6 +343,53 @@ async function loadStudentRegistry(query=$('#studentSearch')?.value||''){
 }
 function financePage(){let list=role==='Student'?db.students.filter(s=>s.id===currentStudentId):db.students;let pays=db.payments.filter(p=>role!=='Student'||p.studentId===currentStudentId);return head(t('Finance & payments','Fedha na malipo'),'Track fees, verified payments and student balances.',role==='Admin'?btn('+ Record payment','add-payment')+btn('Set course fees','set-fees',''): '')+'<div class="cards">'+stat('Verified payments',money(pays.filter(p=>p.status==='Verified').reduce((a,p)=>a+Number(p.amount),0)))+stat('Outstanding balances',money(list.reduce((a,s)=>a+balance(s),0)))+'</div><section class="panel"><h3>Payment transactions</h3>'+table(['Date','Student','Amount','Method','Reference','Status'],pays.map(p=>'<tr><td>'+esc(p.date)+'</td><td>'+esc(student(p.studentId)?.firstName+' '+(student(p.studentId)?.lastName||''))+'<br><small>'+esc(p.studentId)+'</small></td><td>'+money(p.amount)+'</td><td>'+esc(p.method)+'</td><td>'+esc(p.reference)+'</td><td><span class="status '+(p.status==='Verified'?'paid':'pending')+'">'+esc(p.status)+'</span></td></tr>'))+'</section><section class="panel"><h3>Student balances</h3>'+table(['Student ID','Name','Course fee','Verified paid','Balance'],list.map(s=>'<tr><td>'+esc(s.id)+'</td><td>'+esc(s.firstName+' '+s.lastName)+'</td><td>'+money(db.fees.find(f=>f.course===s.course&&f.year===s.year)?.amount||0)+'</td><td>'+money(totalPaid(s.id))+'</td><td><b>'+money(balance(s))+'</b></td></tr>'))+'</section><div class="notice">Demo limitation: payment records entered here are marked as manually verified. Live bank/mobile-money verification requires an approved provider API or reconciliation import.</div>'}
 function academicsPage(){const canEnroll=apiUser?.permissions?.includes('academic.enrollment.manage'),canRead=apiUser?.permissions?.includes('academic.exam.read');return head('Academic semester & examination control','Register semester progression, check carried financial obligations and control Exam Number / Exam Slip issuance.')+'<section class="panel"><h3>Student semester registration</h3><div class="form-grid"><div class="field"><label>Search student</label><input id="academicStudentSearch" placeholder="Student ID, registration or NACTVET number"></div><div class="field"><label>Registered student</label><select id="academicStudentSelect"><option value="">Loading Student Registry…</option></select></div><div class="field"><label>Academic year</label><input id="academicYear" value="'+new Date().getFullYear()+'/'+(new Date().getFullYear()+1)+'" pattern="[0-9]{4}/[0-9]{4}" required></div><div class="field"><label>Semester</label><select id="academicSemester"><option value="1">Semester 1 — 50%</option><option value="2">Semester 2 — 30%</option><option value="3">Semester 3 / final — 20%</option></select></div><div class="field"><label>Year of study</label><input id="academicYearOfStudy" type="number" min="1" max="10" value="1"></div><div class="field"><label>Semester fee due date</label><input id="academicDueDate" type="date"></div></div><div class="actions">'+(canEnroll?'<button class="btn primary" id="academicRegister">Register semester</button>':'')+(canRead?'<button class="btn" id="academicCheck">Check fee & exam eligibility</button>':'')+'</div><div id="academicEligibility" class="notice" style="margin-top:14px">Select a registered student and semester to view financial clearance.</div></section><section class="panel"><h3>Policy controls</h3><ul><li>NEMAHAI Student ID is permanent; NACTVET number remains a separate optional identifier.</li><li>Tuition instalments: 50% / 30% / 20%. School fee is due at the beginning of every semester.</li><li>Previous semester and academic-year debts carry forward; a new semester registration does not erase them.</li><li>Exam Number exceptions require Finance HOD approval and a recorded reason. Exam Slip printing still requires the full semester limit.</li></ul><p class="footer-note">Semester registration, financial eligibility and exam number workflows use PostgreSQL. Marks entry, result moderation and publication are not yet connected to this live module.</p></section>'}
+function studentPortalPage(){
+ return head('Student Portal','Your permanent NEMAHAI identity, semester fee position and eligible Exam Slips.',
+   '<button class="btn" id="studentPortalRefresh">Refresh</button>')+
+   '<section class="panel"><h3>My Student Registry record</h3><div id="studentPortalProfile" class="muted">Loading your student record…</div></section>'+
+   '<section class="panel"><h3>Semester fees & examination eligibility</h3><p class="muted">Only verified payments reduce your balance. Exam Slip printing is enabled only after the full semester payment limit is met and an Exam Number has been issued.</p><div id="studentPortalSemesters" class="muted">Loading your semesters…</div></section>'+
+   '<p class="footer-note">If your fee status is blocked or a payment is missing, contact the Finance Office. Your Student ID and NACTVET Number are separate identifiers.</p>';
+}
+async function loadStudentPortal(){
+ const profileHost=$('#studentPortalProfile'),semesterHost=$('#studentPortalSemesters');
+ if(!profileHost||!semesterHost)return;
+ try{
+  const [profileResult,semesterResult]=await Promise.all([
+   api('/student-portal/me'),api('/student-portal/semesters')
+  ]);
+  if(page!=='student-portal')return;
+  const student=profileResult.student;
+  profileHost.innerHTML='<div class="student-card"><strong>'+esc(student.fullName)+'</strong><small>NEMAHAI Student ID: '+esc(student.studentId)+'</small><p>Registration No: '+esc(student.registrationNumber)+'</p><p>NACTVET Number: '+esc(student.nactvetNumber||'Not yet assigned')+'</p><p>'+esc(student.programmeName||'—')+' • '+esc(student.campusName||'—')+'</p><p>Cohort: '+esc(student.cohortYear??'—')+' • Status: <b>'+esc(student.studentStatus)+'</b></p></div>';
+  const semesters=semesterResult.semesters||[];
+  semesterHost.innerHTML=semesters.length?table(
+   ['Academic year','Semester','Tuition share','Tuition due','School fee','Previous debt','Verified paid','Outstanding to limit','School fee status','Exam Number','Exam Slip'],
+   semesters.map(x=>'<tr><td>'+esc(x.academicYear)+'</td><td>Semester '+esc(x.semesterNumber)+' • Year '+esc(x.yearOfStudy)+'</td><td>'+esc(x.tuitionPercentage)+'%</td><td>'+money(x.tuitionDue)+'</td><td>'+money(x.schoolFeeDue)+'</td><td>'+money(x.previousDebt)+'</td><td>'+money(x.verifiedPaidAmount)+'</td><td><b>'+money(x.amountOutstandingToLimit)+'</b></td><td><span class="status '+(x.schoolFeeSatisfied?'paid':'pending')+'">'+(x.schoolFeeSatisfied?'Paid':'Outstanding')+'</span></td><td>'+esc(x.examNumber?.exam_number||'Not issued')+'</td><td>'+(x.eligibleToPrintSlip&&x.examNumber?'<button class="btn small primary" data-student-slip-print="'+esc(x.examNumber.id)+'">Print Exam Slip</button>':'<span class="status pending">Not eligible</span>')+'</td></tr>')
+  ):'<p class="muted">No semester registrations are linked to your Student ID yet. Contact the Academic Office.</p>';
+  semesterHost.querySelectorAll('[data-student-slip-print]').forEach(button=>{
+   button.addEventListener('click',()=>printStudentExamSlip(button.dataset.studentSlipPrint));
+  });
+ }catch(error){
+  console.error('Student portal load failed',error);
+  profileHost.textContent='Your Student Registry record could not be loaded.';
+  semesterHost.textContent=error.status===403?'Student portal access is not assigned to this account.':'Semester fee and examination data could not be loaded.';
+ }
+}
+function printStudentExamSlip(examNumberId){
+ const printWindow=window.open('','_blank','width=900,height=700');
+ if(!printWindow){toast('Allow pop-ups to print your Exam Slip.');return}
+ api('/student-portal/exam-slips/'+encodeURIComponent(examNumberId)+'/print',{method:'POST',body:JSON.stringify({})})
+  .then(result=>{
+   const slip=result.slip;
+   printWindow.document.write('<!doctype html><html><head><meta charset="utf-8"><title>NEMAHAI Exam Slip</title><style>body{font-family:Arial,sans-serif;color:#111;margin:40px}header{text-align:center;border-bottom:2px solid #111;padding-bottom:16px;margin-bottom:22px}h1{margin:0;font-size:24px}h2{font-size:18px;margin:22px 0 10px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.item{border-bottom:1px solid #ddd;padding:8px 0}.label{font-size:11px;color:#555;text-transform:uppercase}.value{font-size:15px;font-weight:700;margin-top:4px}.exam{font-size:25px;text-align:center;border:2px solid #111;padding:18px;margin:24px 0}.foot{margin-top:30px;font-size:11px;color:#555}</style></head><body><header><h1>NEMAHAI</h1><div>New Mafinga Health & Allied Institute</div><h2>EXAMINATION SLIP</h2></header><div class="exam">'+esc(slip.examNumber)+'</div><div class="grid"><div class="item"><div class="label">NEMAHAI Student ID</div><div class="value">'+esc(slip.studentId)+'</div></div><div class="item"><div class="label">NACTVET Number</div><div class="value">'+esc(slip.nactvetNumber||'Not yet assigned')+'</div></div><div class="item"><div class="label">Registration Number</div><div class="value">'+esc(slip.registrationNumber)+'</div></div><div class="item"><div class="label">Student Name</div><div class="value">'+esc(slip.fullName)+'</div></div><div class="item"><div class="label">Programme</div><div class="value">'+esc(slip.programmeName||'—')+'</div></div><div class="item"><div class="label">Campus</div><div class="value">'+esc(slip.campusName||'—')+'</div></div><div class="item"><div class="label">Year of Study</div><div class="value">'+esc(slip.yearOfStudy)+'</div></div><div class="item"><div class="label">Academic Year / Semester</div><div class="value">'+esc(slip.academicYear)+' / '+esc(slip.semesterNumber)+'</div></div></div><div class="foot">Issued: '+esc(new Date(slip.issuedAt).toLocaleString())+' • Printed: '+esc(new Date(slip.printedAt).toLocaleString())+' • Verified payments: '+esc(money(slip.verifiedPaidAmount))+' • Required limit: '+esc(money(slip.requiredPaymentLimit))+'<br>Keep this slip for examination identification. If any detail is incorrect, contact the Academic Office.</div></body></html>');
+   printWindow.document.close();printWindow.focus();printWindow.print();
+   toast('Exam Slip print request recorded');
+   loadStudentPortal();
+  })
+  .catch(error=>{
+   printWindow.close();
+   toast(error.message==='EXAM_SLIP_PAYMENT_LIMIT_NOT_MET'?'Nenda kwa Mhasibu / Finance. Your payment limit is not yet met.':'Exam Slip could not be printed. Check your eligibility.');
+  });
+}
 async function loadAcademicStudents(query=''){
  const select=$('#academicStudentSelect');if(!select)return;
  try{
