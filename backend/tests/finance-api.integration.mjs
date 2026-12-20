@@ -50,14 +50,14 @@ async function seed() {
   )).rows[0].id;
 
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create','mfa.reset.review_staff','mfa.reset.review_admin')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','password_reset.request','password_reset.review_staff','password_reset.review_admin','accounts.status.manage_staff','accounts.status.manage_admin','audit.logs.read_staff','audit.logs.read_all','sessions.manage_staff','sessions.manage_admin','staff.create','mfa.reset.review_staff','mfa.reset.review_admin')"
   );
-  assert.equal(grants.rows.length, 15, 'Finance, password reset, account lifecycle, audit, session, provisioning and MFA recovery permissions must exist after migrations');
+  assert.equal(grants.rows.length, 18, 'Finance payments, fees, password reset, account lifecycle, audit, session, provisioning and MFA recovery permissions must exist after migrations');
   for (const grant of grants.rows) {
-    if (grant.code === 'finance.payments.read' || grant.code === 'finance.payments.create' || grant.code === 'password_reset.request') {
+    if (['finance.payments.read','finance.payments.create','finance.fees.read','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRole, grant.id]);
     }
-    if (['finance.payments.read','finance.payments.create','finance.payments.review','password_reset.request'].includes(grant.code)) {
+    if (['finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','password_reset.request'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRole, grant.id]);
     }
     if (['password_reset.request','password_reset.review_staff','accounts.status.manage_staff','audit.logs.read_staff','sessions.manage_staff','staff.create','mfa.reset.review_staff'].includes(grant.code)) {
@@ -426,6 +426,40 @@ try {
   assert.equal(registryLookup.response.status, 200);
   assert.equal(registryLookup.data.students[0].id, studentId, 'Finance student lookup must return the authoritative Registry record');
   assert.equal(registryLookup.data.students[0].registrationNumber, 'NEM-TEST-001');
+
+  const staffFeeScheduleDenied = await request('/api/finance/fees/schedules', {
+    method: 'POST', cookie: staffCookie,
+    body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
+      feeCode: 'TUITION', feeName: 'Tuition fee', amount: 1800000 }
+  });
+  assert.equal(staffFeeScheduleDenied.response.status, 403, 'Finance staff may read fee data but cannot configure fee schedules');
+  const createdFeeSchedule = await request('/api/finance/fees/schedules', {
+    method: 'POST', cookie: hodCookie,
+    body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
+      feeCode: 'TUITION', feeName: 'Tuition fee', amount: 1800000, dueDate: '2027-01-31' }
+  });
+  assert.equal(createdFeeSchedule.response.status, 201, `HOD fee schedule creation failed: ${JSON.stringify(createdFeeSchedule.data)}`);
+  const feeScheduleId = createdFeeSchedule.data.schedule.id;
+  const duplicateFeeSchedule = await request('/api/finance/fees/schedules', {
+    method: 'POST', cookie: hodCookie,
+    body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
+      feeCode: 'TUITION', feeName: 'Tuition fee', amount: 1800000 }
+  });
+  assert.equal(duplicateFeeSchedule.response.status, 409, 'Duplicate fee schedule identity must be rejected');
+  const feeAssessment = await request('/api/finance/fees/assessments', {
+    method: 'POST', cookie: hodCookie, body: { studentId, feeScheduleId }
+  });
+  assert.equal(feeAssessment.response.status, 201, `Fee assessment failed: ${JSON.stringify(feeAssessment.data)}`);
+  const duplicateAssessment = await request('/api/finance/fees/assessments', {
+    method: 'POST', cookie: hodCookie, body: { studentId, feeScheduleId }
+  });
+  assert.equal(duplicateAssessment.response.status, 409, 'A fee schedule must not be assessed twice to the same student');
+  const initialFeeBalance = await request('/api/finance/fees/balances?q=NEM-TEST-001', { cookie: staffCookie });
+  assert.equal(initialFeeBalance.response.status, 200);
+  assert.equal(initialFeeBalance.data.balances[0].assessedAmount, '1800000.00');
+  assert.equal(initialFeeBalance.data.balances[0].verifiedPaidAmount, '0.00',
+    'Pending and unreviewed payments must not reduce a student fee balance');
+
   const missingRegistryStudent = await request('/api/finance/payments', {
     method: 'POST', cookie: staffCookie,
     body: { studentId: '00000000-0000-4000-8000-000000000001', amount: 1000, paymentMethod: 'cash', paymentDate: '2026-12-18' }
@@ -505,6 +539,26 @@ try {
   });
   assert.equal(verified.response.status, 200, `HOD verification failed: ${JSON.stringify(verified.data)}`);
   assert.equal(verified.data.status, 'verified');
+  const balanceAfterVerification = await request('/api/finance/fees/balances?q=NEM-TEST-001', { cookie: hodCookie });
+  assert.equal(balanceAfterVerification.response.status, 200);
+  assert.equal(balanceAfterVerification.data.balances[0].verifiedPaidAmount, '250000.00',
+    'Only verified linked Finance payments must count toward fees');
+  assert.equal(balanceAfterVerification.data.balances[0].balance, '1550000.00');
+  const creditAdjustment = await request('/api/finance/fees/adjustments', {
+    method: 'POST', cookie: hodCookie,
+    body: { studentId, adjustmentType: 'credit', amount: 50000, reason: 'Approved scholarship credit' }
+  });
+  assert.equal(creditAdjustment.response.status, 201);
+  const debitAdjustment = await request('/api/finance/fees/adjustments', {
+    method: 'POST', cookie: hodCookie,
+    body: { studentId, adjustmentType: 'debit', amount: 10000, reason: 'Approved additional fee' }
+  });
+  assert.equal(debitAdjustment.response.status, 201);
+  const adjustedBalance = await request('/api/finance/fees/balances?q=NEM-TEST-001', { cookie: hodCookie });
+  assert.equal(adjustedBalance.data.balances[0].creditAdjustments, '50000.00');
+  assert.equal(adjustedBalance.data.balances[0].debitAdjustments, '10000.00');
+  assert.equal(adjustedBalance.data.balances[0].balance, '1510000.00',
+    'Fee balance must include audited debit/credit adjustments');
 
   const history = await request(`/api/finance/payments/${paymentId}/events`, { cookie: hodCookie });
   assert.equal(history.response.status, 200);
