@@ -384,14 +384,20 @@ financeFeesRouter.post('/overrides', requireAuth, requirePermission('finance.fee
   if(!actor.roleCodes.includes('hod')&&!actor.roleCodes.includes('admin')&&!actor.roleCodes.includes('owner'))
     return res.status(403).json({error:'FINANCE_HOD_REQUIRED'});
   if(!await requireFinanceDepartment(req,res))return;
+  const client=await pool.connect();
   try{
-    const enrollment=await pool.query(
+    await client.query('BEGIN');
+    const enrollment=await client.query(
       `SELECT 1 FROM academic_semester_enrollments
-       WHERE institution_id=$1 AND student_id=$2 AND academic_year=$3 AND semester_number=$4`,
+       WHERE institution_id=$1 AND student_id=$2 AND academic_year=$3 AND semester_number=$4
+       FOR UPDATE`,
       [actor.institutionId,parsed.data.studentId,parsed.data.academicYear,parsed.data.semesterNumber]
     );
-    if(!enrollment.rowCount)return res.status(404).json({error:'SEMESTER_ENROLLMENT_NOT_FOUND'});
-    const created=await pool.query(
+    if(!enrollment.rowCount){
+      await client.query('ROLLBACK');
+      return res.status(404).json({error:'SEMESTER_ENROLLMENT_NOT_FOUND'});
+    }
+    const created=await client.query(
       `INSERT INTO finance_fee_overrides
        (institution_id,student_id,academic_year,semester_number,override_scope,reason,approved_by)
        VALUES($1,$2,$3,$4,$5,$6,$7)
@@ -400,7 +406,7 @@ financeFeesRouter.post('/overrides', requireAuth, requirePermission('finance.fee
        parsed.data.overrideScope,parsed.data.reason,actor.id]
     );
     const override=created.rows[0];
-    await pool.query(
+    await client.query(
       `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
        VALUES($1,$2,'finance.exam_fee_override.approved','finance_fee_override',$3,$4::jsonb)`,
       [actor.institutionId,actor.id,override.id,JSON.stringify({
@@ -408,6 +414,10 @@ financeFeesRouter.post('/overrides', requireAuth, requirePermission('finance.fee
         semesterNumber:override.semester_number,scope:override.override_scope,reason:override.reason
       })]
     );
+    await client.query('COMMIT');
     res.status(201).json({override});
-  }catch(error){next(error);}
+  }catch(error){
+    await client.query('ROLLBACK').catch(()=>undefined);
+    next(error);
+  }finally{client.release();}
 });
