@@ -27,11 +27,14 @@ const studentSelect = `
   SELECT s.id, s.nemahai_student_id, s.nactvet_number, s.registration_number, s.first_name, s.middle_name, s.last_name,
          s.student_status, s.created_at, s.updated_at,
          p.campus_name, p.programme_name, p.cohort_year,
-         p.effective_from AS placement_effective_from
+         p.effective_from AS placement_effective_from,
+         portal_user.id AS portal_account_id, portal_user.username AS portal_username
   FROM student_records s
   LEFT JOIN student_placements p
     ON p.student_id = s.id AND p.institution_id = s.institution_id
    AND p.effective_to IS NULL
+  LEFT JOIN users portal_user
+    ON portal_user.student_id = s.id AND portal_user.institution_id = s.institution_id
 `;
 
 function toStudent(row: any) {
@@ -48,6 +51,8 @@ function toStudent(row: any) {
     programmeName: row.programme_name,
     cohortYear: row.cohort_year === null ? null : Number(row.cohort_year),
     placementEffectiveFrom: row.placement_effective_from,
+    portalAccountExists: Boolean(row.portal_account_id),
+    portalUsername: row.portal_username || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
