@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import bcrypt from 'bcryptjs';
+import { randomBytes } from 'node:crypto';
 import { pool } from '../db';
 import { requireAuth, requirePermission } from '../middleware/auth';
 
@@ -231,4 +233,136 @@ studentsRouter.patch('/:id', requireAuth, requirePermission('students.update'), 
     }
     next(error);
   } finally { client.release(); }
+});
+
+studentsRouter.post('/:id/portal-account', requireAuth, requirePermission('students.portal.manage'), async (req, res, next) => {
+  const studentId = z.string().uuid().safeParse(req.params.id);
+  if (!studentId.success) return res.status(400).json({ error: 'INVALID_STUDENT_ID' });
+  const actor = req.session.user!;
+  const temporaryPassword = randomBytes(18).toString('base64url');
+  const passwordHash = await bcrypt.hash(temporaryPassword, 12);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const student = await client.query(
+      `SELECT id, nemahai_student_id, first_name, middle_name, last_name
+       FROM student_records
+       WHERE id = $1 AND institution_id = $2
+       FOR UPDATE`,
+      [studentId.data, actor.institutionId]
+    );
+    if (!student.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'STUDENT_NOT_FOUND' });
+    }
+    const existing = await client.query(
+      'SELECT id FROM users WHERE institution_id = $1 AND student_id = $2 FOR UPDATE',
+      [actor.institutionId, studentId.data]
+    );
+    if (existing.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: 'STUDENT_PORTAL_ACCOUNT_ALREADY_EXISTS' });
+    }
+    const role = await client.query(
+      "SELECT id FROM roles WHERE institution_id = $1 AND code = 'student'",
+      [actor.institutionId]
+    );
+    if (!role.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(503).json({ error: 'STUDENT_PORTAL_ROLE_NOT_CONFIGURED' });
+    }
+    const row = student.rows[0];
+    const fullName = [row.first_name, row.middle_name, row.last_name].filter(Boolean).join(' ');
+    const account = await client.query(
+      `INSERT INTO users
+         (institution_id, username, full_name, password_hash, status, is_active,
+          must_change_password, created_by, student_id)
+       VALUES ($1,$2,$3,$4,'active',TRUE,TRUE,$5,$6)
+       RETURNING id, username`,
+      [actor.institutionId, row.nemahai_student_id, fullName, passwordHash, actor.id, studentId.data]
+    );
+    await client.query(
+      `INSERT INTO user_roles (user_id, role_id, institution_id, assigned_by)
+       VALUES ($1,$2,$3,$4)`,
+      [account.rows[0].id, role.rows[0].id, actor.institutionId, actor.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1,$2,'student.portal_account.created','student_portal_account',$3,$4::jsonb)`,
+      [actor.institutionId, actor.id, account.rows[0].id, JSON.stringify({
+        studentId: studentId.data, nemahaiStudentId: row.nemahai_student_id,
+        username: account.rows[0].username, mustChangePassword: true
+      })]
+    );
+    await client.query('COMMIT');
+    res.status(201).json({
+      account: {
+        id: account.rows[0].id,
+        username: account.rows[0].username,
+        studentId: row.nemahai_student_id,
+        mustChangePassword: true
+      },
+      temporaryPassword
+    });
+  } catch (error: any) {
+    await client.query('ROLLBACK');
+    if (error.code === '23505' && error.constraint === 'users_student_portal_account_unique') {
+      return res.status(409).json({ error: 'STUDENT_PORTAL_ACCOUNT_ALREADY_EXISTS' });
+    }
+    next(error);
+  } finally {
+    client.release();
+  }
+});
+
+studentsRouter.post('/:id/portal-account/reset', requireAuth, requirePermission('students.portal.manage'), async (req, res, next) => {
+  const studentId = z.string().uuid().safeParse(req.params.id);
+  if (!studentId.success) return res.status(400).json({ error: 'INVALID_STUDENT_ID' });
+  const actor = req.session.user!;
+  const temporaryPassword = randomBytes(18).toString('base64url');
+  const passwordHash = await bcrypt.hash(temporaryPassword, 12);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const account = await client.query(
+      `SELECT u.id, u.username, s.nemahai_student_id
+       FROM users u
+       JOIN student_records s ON s.id = u.student_id AND s.institution_id = u.institution_id
+       WHERE u.institution_id = $1 AND u.student_id = $2
+       FOR UPDATE OF u`,
+      [actor.institutionId, studentId.data]
+    );
+    if (!account.rowCount) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'STUDENT_PORTAL_ACCOUNT_NOT_FOUND' });
+    }
+    const row = account.rows[0];
+    await client.query(
+      `UPDATE users SET password_hash = $1, must_change_password = TRUE,
+         password_changed_at = NOW(), updated_at = NOW()
+       WHERE id = $2 AND institution_id = $3`,
+      [passwordHash, row.id, actor.institutionId]
+    );
+    await client.query(
+      "DELETE FROM user_sessions WHERE sess->'user'->>'id' = $1",
+      [row.id]
+    );
+    await client.query(
+      `INSERT INTO audit_logs (institution_id, actor_user_id, action, entity_type, entity_id, details)
+       VALUES ($1,$2,'student.portal_account.password_reset','student_portal_account',$3,$4::jsonb)`,
+      [actor.institutionId, actor.id, row.id, JSON.stringify({
+        studentId: studentId.data, username: row.username, mustChangePassword: true
+      })]
+    );
+    await client.query('COMMIT');
+    res.json({
+      account: { id: row.id, username: row.username, studentId: row.nemahai_student_id, mustChangePassword: true },
+      temporaryPassword
+    });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    next(error);
+  } finally {
+    client.release();
+  }
 });
