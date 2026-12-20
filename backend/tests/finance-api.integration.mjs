@@ -175,6 +175,22 @@ try {
      VALUES ($1,$2,'Main Campus','Diploma in Nursing',2026,$3)`,
     [fixtures.institution, studentId, fixtures.staffId]
   );
+  const foreignStudentId = (await pool.query(
+    `INSERT INTO student_records
+       (institution_id, registration_number, first_name, last_name, created_by, updated_by)
+     VALUES ($1,'OTHER-STUDENT-001','Other','Tenant',$2,$2) RETURNING id`,
+    [fixtures.foreignInstitution, fixtures.foreignUserId]
+  )).rows[0].id;
+  await assert.rejects(
+    pool.query(
+      `INSERT INTO finance_payments
+        (institution_id, department_id, student_id, student_reference, student_name, amount, currency, payment_method, payment_date, submitted_by)
+       VALUES ($1,$2,$3,'CROSS-TENANT-STUDENT','Foreign Student',1000,'TZS','cash','2026-12-18',$4)`,
+      [fixtures.institution, fixtures.finance, foreignStudentId, fixtures.staffId]
+    ),
+    (error) => error.code === '23503' && error.constraint === 'finance_payments_student_tenant_fk',
+    'Finance payment must reject a Student Registry record from another institution'
+  );
 
   // Database-level tenant integrity: a Finance payment cannot combine an
   // institution with another institution's department or user.
