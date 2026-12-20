@@ -44,12 +44,14 @@ async function seedUsers() {
     [institutionId]
   )).rows[0].id;
   const grants = await pool.query(
-    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','mfa.reset.review_staff')"
+    "SELECT id, code FROM permissions WHERE code IN ('finance.payments.read','finance.payments.create','finance.payments.review','finance.fees.read','finance.fees.manage','finance.fees.adjust','mfa.reset.review_staff')"
   );
-  assert.equal(grants.rows.length, 4, 'Finance and MFA recovery permissions must exist after migrations');
+  assert.equal(grants.rows.length, 7, 'Finance payments, fees and MFA recovery permissions must exist after migrations');
   for (const grant of grants.rows) {
-    if (grant.code.startsWith('finance.')) {
+    if (['finance.payments.read','finance.payments.create','finance.fees.read'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [staffRoleId, grant.id]);
+      await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
+    } else if (['finance.payments.review','finance.fees.manage','finance.fees.adjust'].includes(grant.code)) {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [hodRoleId, grant.id]);
     } else {
       await pool.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [adminRoleId, grant.id]);
