@@ -128,7 +128,7 @@ academicRouter.get('/eligibility',requireAuth,requirePermission('academic.exam.r
       financeOverride:{examNumber:Boolean(overrides.examNumber),examEligibility:Boolean(overrides.examEligibility)},
       eligibleToIssueExamNumber:status.schoolFeeSatisfied&&(status.paidInFull||Boolean(overrides.examNumber)),
       eligibleToPrintSlip:status.schoolFeeSatisfied&&status.paidInFull&&Boolean(examNumberIssued.rowCount),
-      eligibleToSitExam:status.schoolFeeSatisfied&&(status.paidInFull||Boolean(overrides.examEligibility)),
+      eligibleToSitExam:Boolean(examNumberIssued.rowCount)&&status.schoolFeeSatisfied&&(status.paidInFull||Boolean(overrides.examEligibility)),
       examNumber:examNumberIssued.rows[0]||null,
       financeMessage:status.schoolFeeSatisfied&&status.paidInFull?'Financial clearance met.':
         !status.schoolFeeSatisfied?'School fee must be paid before proceeding. Nenda kwa Mhasibu / Finance.':'Nenda kwa Mhasibu / Finance.'
