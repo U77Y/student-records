@@ -983,7 +983,10 @@ try {
     body:{studentId,certificateType:'certificate',requestReason:'Attempt to request another student document'}
   });
   assert.equal(crossStudentCertificateRequest.response.status,403);
-  const hiddenCertificateRequest = await request('/api/certificates/requests/'+certificateRequest.data.request.id,{cookie:studentCookie});
+  const otherCertificateRequest = await request('/api/certificates/requests',{method:'POST',cookie:hodCookie,
+    body:{studentId,certificateType:'certificate',requestReason:'Another student certificate request'}});
+  assert.equal(otherCertificateRequest.response.status,201);
+  const hiddenCertificateRequest = await request('/api/certificates/requests/'+otherCertificateRequest.data.request.id,{cookie:studentCookie});
   assert.equal(hiddenCertificateRequest.response.status,404,'Student must not access another student certificate request');
 
   // Finance may override exam-number issuance/eligibility for a recorded reason,
