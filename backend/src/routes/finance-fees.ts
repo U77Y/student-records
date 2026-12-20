@@ -245,3 +245,146 @@ financeFeesRouter.post('/adjustments', requireAuth, requirePermission('finance.f
     } });
   } catch (error) { next(error); }
 });
+
+const programmePlanSchema = z.object({
+  programmeName: z.string().trim().min(2).max(180),
+  cohortYear: z.number().int().min(2000).max(2200),
+  academicYear: z.string().regex(/^\d{4}\/\d{4}$/),
+  totalTuition: z.number().finite().positive().max(999999999999)
+    .refine(value => /^\d+(?:\.\d{1,2})?$/.test(String(value))),
+  schoolFeePerSemester: z.number().finite().positive().max(999999999999)
+    .refine(value => /^\d+(?:\.\d{1,2})?$/.test(String(value)))
+}).strict();
+
+financeFeesRouter.get('/programme-plans', requireAuth, requirePermission('finance.fees.read'), async (req, res, next) => {
+  try {
+    const actor = req.session.user!;
+    if (!await requireFinanceDepartment(req, res)) return;
+    const result = await pool.query(
+      `SELECT id,programme_name,cohort_year,academic_year,total_tuition::text,
+              school_fee_per_semester::text,status,created_at
+       FROM fee_programme_plans WHERE institution_id=$1
+       ORDER BY academic_year DESC,programme_name,cohort_year LIMIT 200`,
+      [actor.institutionId]
+    );
+    res.json({ plans: result.rows.map(row => ({
+      id: row.id, programmeName: row.programme_name, cohortYear: Number(row.cohort_year),
+      academicYear: row.academic_year, totalTuition: row.total_tuition,
+      schoolFeePerSemester: row.school_fee_per_semester, status: row.status, createdAt: row.created_at,
+      instalments: [{ semester: 1, percentage: 50 }, { semester: 2, percentage: 30 }, { semester: 3, percentage: 20 }]
+    })) });
+  } catch (error) { next(error); }
+});
+
+financeFeesRouter.post('/programme-plans', requireAuth, requirePermission('finance.fees.manage'), async (req, res, next) => {
+  const parsed = programmePlanSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'INVALID_PROGRAMME_FEE_PLAN' });
+  const actor = req.session.user!;
+  if (!await requireFinanceDepartment(req, res)) return;
+  try {
+    const result = await pool.query(
+      `INSERT INTO fee_programme_plans
+       (institution_id,programme_name,cohort_year,academic_year,total_tuition,school_fee_per_semester,created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)
+       RETURNING id,programme_name,cohort_year,academic_year,total_tuition::text,
+                 school_fee_per_semester::text,status,created_at`,
+      [actor.institutionId,parsed.data.programmeName,parsed.data.cohortYear,parsed.data.academicYear,
+       parsed.data.totalTuition,parsed.data.schoolFeePerSemester,actor.id]
+    );
+    const plan = result.rows[0];
+    await pool.query(
+      `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
+       VALUES($1,$2,'finance.programme_fee_plan.created','fee_programme_plan',$3,$4::jsonb)`,
+      [actor.institutionId,actor.id,plan.id,JSON.stringify({
+        programmeName:plan.programme_name,cohortYear:plan.cohort_year,academicYear:plan.academic_year,
+        totalTuition:plan.total_tuition,schoolFeePerSemester:plan.school_fee_per_semester,
+        instalmentPercentages:[50,30,20]
+      })]
+    );
+    res.status(201).json({ plan: {
+      id:plan.id,programmeName:plan.programme_name,cohortYear:Number(plan.cohort_year),
+      academicYear:plan.academic_year,totalTuition:plan.total_tuition,
+      schoolFeePerSemester:plan.school_fee_per_semester,status:plan.status,createdAt:plan.created_at
+    }});
+  } catch(error:any) {
+    if(error.code==='23505'&&error.constraint==='fee_programme_plans_identity_unique')
+      return res.status(409).json({error:'PROGRAMME_FEE_PLAN_ALREADY_EXISTS'});
+    next(error);
+  }
+});
+
+financeFeesRouter.patch('/programme-plans/:id', requireAuth, requirePermission('finance.fees.manage'), async (req, res, next) => {
+  const id=z.string().uuid().safeParse(req.params.id), parsed=programmePlanSchema.pick({
+    totalTuition:true,schoolFeePerSemester:true
+  }).strict().safeParse(req.body);
+  if(!id.success||!parsed.success)return res.status(400).json({error:'INVALID_PROGRAMME_FEE_PLAN'});
+  const actor=req.session.user!;
+  if(!await requireFinanceDepartment(req,res))return;
+  const client=await pool.connect();
+  try{
+    await client.query('BEGIN');
+    const before=await client.query(
+      'SELECT id,total_tuition::text,school_fee_per_semester::text FROM fee_programme_plans WHERE id=$1 AND institution_id=$2 AND status=\'active\' FOR UPDATE',
+      [id.data,actor.institutionId]
+    );
+    if(!before.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'ACTIVE_PROGRAMME_FEE_PLAN_NOT_FOUND'});}
+    const updated=await client.query(
+      'UPDATE fee_programme_plans SET total_tuition=$3,school_fee_per_semester=$4 WHERE id=$1 AND institution_id=$2 RETURNING id,total_tuition::text,school_fee_per_semester::text',
+      [id.data,actor.institutionId,parsed.data.totalTuition,parsed.data.schoolFeePerSemester]
+    );
+    await client.query(
+      `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
+       VALUES($1,$2,'finance.programme_fee_plan.updated','fee_programme_plan',$3,$4::jsonb)`,
+      [actor.institutionId,actor.id,id.data,JSON.stringify({
+        previous:{totalTuition:before.rows[0].total_tuition,schoolFeePerSemester:before.rows[0].school_fee_per_semester},
+        next:{totalTuition:updated.rows[0].total_tuition,schoolFeePerSemester:updated.rows[0].school_fee_per_semester},
+        existingSemesterAccountsUnaffected:true
+      })]
+    );
+    await client.query('COMMIT');
+    res.json({plan:updated.rows[0]});
+  }catch(error){await client.query('ROLLBACK').catch(()=>undefined);next(error);}
+  finally{client.release();}
+});
+
+const overrideSchema=z.object({
+  studentId:z.string().uuid(),academicYear:z.string().regex(/^\d{4}\/\d{4}$/),
+  semesterNumber:z.number().int().min(1).max(3),
+  overrideScope:z.enum(['exam_number','exam_eligibility']),
+  reason:z.string().trim().min(10).max(500)
+}).strict();
+
+financeFeesRouter.post('/overrides', requireAuth, requirePermission('finance.fees.override'), async (req,res,next)=>{
+  const parsed=overrideSchema.safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({error:'INVALID_FINANCE_OVERRIDE'});
+  const actor=req.session.user!;
+  if(!actor.roleCodes.includes('hod')&&!actor.roleCodes.includes('admin')&&!actor.roleCodes.includes('owner'))
+    return res.status(403).json({error:'FINANCE_HOD_REQUIRED'});
+  if(!await requireFinanceDepartment(req,res))return;
+  try{
+    const enrollment=await pool.query(
+      `SELECT 1 FROM academic_semester_enrollments
+       WHERE institution_id=$1 AND student_id=$2 AND academic_year=$3 AND semester_number=$4`,
+      [actor.institutionId,parsed.data.studentId,parsed.data.academicYear,parsed.data.semesterNumber]
+    );
+    if(!enrollment.rowCount)return res.status(404).json({error:'SEMESTER_ENROLLMENT_NOT_FOUND'});
+    const created=await pool.query(
+      `INSERT INTO finance_fee_overrides
+       (institution_id,student_id,academic_year,semester_number,override_scope,reason,approved_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7)
+       RETURNING id,student_id,academic_year,semester_number,override_scope,reason,approved_at`,
+      [actor.institutionId,parsed.data.studentId,parsed.data.academicYear,parsed.data.semesterNumber,
+       parsed.data.overrideScope,parsed.data.reason,actor.id]
+    );
+    const override=created.rows[0];
+    await pool.query(
+      `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
+       VALUES($1,$2,'finance.exam_fee_override.approved','finance_fee_override',$3,$4::jsonb)`,
+      [actor.institutionId,actor.id,override.id,JSON.stringify({
+        studentId:override.student_id,academicYear:override.academic_year,
+        semesterNumber:override.semester_number,scope:override.override_scope,reason:override.reason
+      })]
+    );
+    res.status(201).json({override});
+  }catch(error){next(error);}
+});
