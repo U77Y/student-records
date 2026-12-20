@@ -235,13 +235,30 @@ academicRouter.post('/exam-numbers',requireAuth,requirePermission('academic.exam
       [actor.institutionId,parsed.data.studentId,parsed.data.academicYear,parsed.data.semesterNumber]
     );
     if(existing.rowCount){await client.query('ROLLBACK');return res.status(409).json({error:'EXAM_NUMBER_ALREADY_ISSUED',examNumber:existing.rows[0]});}
+    const snapshot=await client.query(
+      `SELECT s.nemahai_student_id,s.nactvet_number,s.registration_number,
+              concat_ws(' ',s.first_name,s.middle_name,s.last_name) AS student_name,
+              p.programme_name,p.campus_name,e.year_of_study
+       FROM student_records s
+       JOIN student_placements p ON p.student_id=s.id AND p.institution_id=s.institution_id AND p.effective_to IS NULL
+       JOIN academic_semester_enrollments e ON e.id=$3 AND e.institution_id=s.institution_id AND e.student_id=s.id
+       WHERE s.id=$1 AND s.institution_id=$2
+       FOR UPDATE OF s`,
+      [parsed.data.studentId,actor.institutionId,status.enrollmentId]
+    );
+    if(!snapshot.rowCount){await client.query('ROLLBACK');return res.status(404).json({error:'STUDENT_PLACEMENT_NOT_FOUND'});}
+    const snap=snapshot.rows[0];
     const inserted=await client.query(
       `INSERT INTO student_exam_numbers
-       (institution_id,student_id,enrollment_id,academic_year,semester_number,exam_number,issued_by,override_id)
-       VALUES($1,$2,$3,$4,$5,'NEM-EXAM-'||to_char(CURRENT_DATE,'YYYY')||'-'||lpad(nextval('nemahai_exam_number_seq')::text,6,'0'),$6,$7)
+       (institution_id,student_id,enrollment_id,academic_year,semester_number,exam_number,issued_by,override_id,
+        student_name_snapshot,nemahai_student_id_snapshot,nactvet_number_snapshot,registration_number_snapshot,
+        programme_name_snapshot,campus_name_snapshot,year_of_study_snapshot)
+       VALUES($1,$2,$3,$4,$5,'NEM-EXAM-'||to_char(CURRENT_DATE,'YYYY')||'-'||lpad(nextval('nemahai_exam_number_seq')::text,6,'0'),$6,$7,$8,$9,$10,$11,$12,$13,$14)
        RETURNING id,exam_number,academic_year,semester_number,issued_at`,
       [actor.institutionId,parsed.data.studentId,status.enrollmentId,parsed.data.academicYear,
-       parsed.data.semesterNumber,actor.id,overrides.examNumber?.id||null]
+       parsed.data.semesterNumber,actor.id,overrides.examNumber?.id||null,snap.student_name,
+       snap.nemahai_student_id,snap.nactvet_number,snap.registration_number,snap.programme_name,
+       snap.campus_name,snap.year_of_study]
     );
     await client.query(
       `INSERT INTO audit_logs(institution_id,actor_user_id,action,entity_type,entity_id,details)
@@ -270,10 +287,16 @@ academicRouter.post('/exam-numbers/:id/print',requireAuth,requirePermission('aca
     await client.query('BEGIN');
     const exam=await client.query(
       `SELECT x.id,x.student_id,x.academic_year,x.semester_number,x.exam_number,x.issued_at,
-              s.nemahai_student_id,s.registration_number,s.first_name,s.middle_name,s.last_name,
-              s.nactvet_number,p.programme_name,p.campus_name
+              COALESCE(x.nemahai_student_id_snapshot,s.nemahai_student_id) AS nemahai_student_id,
+              COALESCE(x.registration_number_snapshot,s.registration_number) AS registration_number,
+              COALESCE(x.student_name_snapshot,concat_ws(' ',s.first_name,s.middle_name,s.last_name)) AS student_name,
+              COALESCE(x.nactvet_number_snapshot,s.nactvet_number) AS nactvet_number,
+              COALESCE(x.programme_name_snapshot,p.programme_name) AS programme_name,
+              COALESCE(x.campus_name_snapshot,p.campus_name) AS campus_name,
+              COALESCE(x.year_of_study_snapshot,e.year_of_study) AS year_of_study
        FROM student_exam_numbers x
        JOIN student_records s ON s.id=x.student_id AND s.institution_id=x.institution_id
+       JOIN academic_semester_enrollments e ON e.id=x.enrollment_id AND e.institution_id=x.institution_id
        LEFT JOIN student_placements p ON p.student_id=s.id AND p.institution_id=s.institution_id AND p.effective_to IS NULL
        WHERE x.id=$1 AND x.institution_id=$2 FOR UPDATE OF x`,
       [id.data,actor.institutionId]
