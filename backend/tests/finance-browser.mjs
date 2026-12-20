@@ -338,7 +338,7 @@ try {
   await hodPage.locator('#academicSemester').selectOption('1');
   await hodPage.locator('#academicYearOfStudy').fill('1');
   await hodPage.locator('#academicRegister').click();
-  await hodPage.locator('#academicEligibility').getByText('Financial clearance').waitFor();
+  await hodPage.locator('#academicEligibility').getByText('Cumulative payment limit').waitFor();
   const academicStatus = await hodPage.locator('#academicEligibility').innerText();
   assert.ok(academicStatus.includes('900,000'), 'First-semester tuition must be 50% of TZS 1,800,000 (TZS 900,000). UI: '+academicStatus);
   assert.ok(academicStatus.includes('1,800,000'), 'Pending payments must not reduce carried debt until Finance verifies them');
