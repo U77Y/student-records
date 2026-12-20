@@ -551,10 +551,11 @@ try {
   assert.equal(secondPage.data.payments.length, 1, 'Second page should return the remaining pending record');
   assert.equal(secondPage.data.hasMore, false, 'Last page should indicate there are no more matching records');
 
-  const searched = await request('/api/finance/payments?q=NEM-TEST-HOD-001', { cookie: hodCookie });
+  const searched = await request('/api/finance/payments?q=NEM-TEST-001', { cookie: hodCookie });
   assert.equal(searched.response.status, 200);
-  assert.equal(searched.data.total, 1, 'Server-side search should find a matching student reference');
-  assert.equal(searched.data.payments[0].student_reference, 'NEM-TEST-HOD-001');
+  assert.equal(searched.data.total, 3, 'Server-side search should find every payment linked to the same Registry registration number');
+  assert.ok(searched.data.payments.every(payment => payment.student_reference === 'NEM-TEST-001' && payment.student_id === studentId),
+    'Finance search results must retain the authoritative Registry student ID and registration snapshot');
 
   const foreignSearch = await request('/api/finance/payments?q=OTHER-COLLEGE-REF', { cookie: hodCookie });
   assert.equal(foreignSearch.response.status, 200);
