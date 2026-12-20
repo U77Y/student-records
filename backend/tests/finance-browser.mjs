@@ -340,6 +340,8 @@ try {
   assert.ok(academicStatus.includes('50%'), 'Academic semester account must apply the 50% first-semester tuition rule');
   assert.ok(academicStatus.includes('1,675,000'), 'Previous unpaid fees must carry into the new semester and remain visible');
   assert.ok(academicStatus.includes('BLOCKED'), 'Unpaid cumulative fees must block Exam Number and Exam Slip eligibility');
+  await hodPage.locator('[data-page="finance"]').click();
+  await hodPage.locator('#financeSearch').waitFor();
   await hodPage.locator('#financeSearch').fill('BROWSER-REF-001');
   await hodPage.locator('#financeResultCount').filter({ hasText: 'Showing 1 of 1' }).waitFor();
   await hodPage.locator('tr').filter({ hasText: 'BROWSER-REF-001' }).locator('[data-finance-review]').click();
