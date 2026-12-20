@@ -808,9 +808,10 @@ try {
   const semester3Eligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=3',{cookie:hodCookie});
   assert.equal(semester3Eligibility.data.eligibility.requiredPaymentLimit,'1300000.00');
   assert.equal(semester3Eligibility.data.eligibility.previousDebt,'400000.00');
-  assert.equal(yearThreeEligibility.data.eligibility.previousDebt,'700000.00',
+  assert.equal(yearThreeEligibility.data.eligibility.previousDebt,'1300000.00',
     'Outstanding Semester 2, Semester 3 and Year 2 charges must be carried forward after applying verified Semester 1 payments');
-  assert.equal(yearThreeEligibility.data.eligibility.requiredPaymentLimit,'1900000.00');
+  assert.equal(yearThreeEligibility.data.eligibility.requiredPaymentLimit,'2500000.00');
+  assert.equal(yearThreeEligibility.data.eligibility.amountOutstandingToLimit,'1900000.00');
 
   // Academic Records: course catalogue, offering, course enrollment, weighted marks,
   // configurable grading scale, immutable publication and student transcript access.
