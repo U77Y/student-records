@@ -206,10 +206,10 @@ try {
   assert.equal(await staffPage.locator('#financePayments tbody tr').count(), 1, 'Date and method filters should return only the matching payment');
   assert.ok((await staffPage.locator('#financePayments').innerText()).includes('BROWSER-REF-001'));
 
-  const decimalStatuses = await staffPage.evaluate(async () => {
+  const decimalStatuses = await staffPage.evaluate(async studentId => {
     const payloads = [
-      { studentReference: 'BROWSER-CENTS-001', studentName: 'Browser Cents One', amount: 0.1, paymentMethod: 'other', paymentDate: '2026-12-19' },
-      { studentReference: 'BROWSER-CENTS-002', studentName: 'Browser Cents Two', amount: 0.2, paymentMethod: 'other', paymentDate: '2026-12-19' }
+      { studentId, amount: 0.1, paymentMethod: 'other', paymentDate: '2026-12-19' },
+      { studentId, amount: 0.2, paymentMethod: 'other', paymentDate: '2026-12-19' }
     ];
     const statuses = [];
     for (const payload of payloads) {
@@ -217,7 +217,7 @@ try {
       statuses.push(response.status);
     }
     return statuses;
-  });
+  }, studentId);
   assert.deepEqual(decimalStatuses, [201, 201], 'Small decimal payments should be accepted');
   await staffPage.locator('#financeDateFrom').fill('2026-12-19');
   await staffPage.locator('#financeDateTo').fill('2026-12-19');
@@ -315,8 +315,7 @@ try {
   await hodPage.locator('#financeStatus').selectOption('');
   await hodPage.locator('#financeSearch').fill('');
   await hodPage.locator('[data-action="finance-add-payment"]').click();
-  await hodPage.locator('input[name="studentReference"]').fill('BROWSER-HOD-SELF-001');
-  await hodPage.locator('input[name="studentName"]').fill('Browser HOD Self Review');
+  await hodPage.locator('#financeStudentSelect').selectOption(studentId);
   await hodPage.locator('input[name="amount"]').fill('99000');
   await hodPage.locator('select[name="paymentMethod"]').selectOption('bank');
   await hodPage.locator('input[name="paymentReference"]').fill('BROWSER-HOD-SELF-REF');
