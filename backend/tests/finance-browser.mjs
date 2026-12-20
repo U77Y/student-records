@@ -157,7 +157,7 @@ try {
     return { status: response.status, body: await response.json() };
   }, staffPaymentId);
   assert.equal(staffReviewAttempt.status, 403, 'Finance staff must not verify payments');
-  assert.equal(staffReviewAttempt.body.error, 'FINANCE_HOD_REQUIRED');
+  assert.equal(staffReviewAttempt.body.error, 'INSUFFICIENT_PERMISSION');
 
   const bulkSeed = await staffPage.evaluate(async studentId => {
     const statuses = [];
