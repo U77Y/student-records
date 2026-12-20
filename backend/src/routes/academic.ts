@@ -19,8 +19,8 @@ async function semesterFinancialStatus(
     `WITH current_account AS (
        SELECT e.id AS enrollment_id,e.status AS enrollment_status,e.academic_year,
               e.semester_number,e.year_of_study,e.due_date,
-              a.id AS account_id,a.tuition_percentage,a.tuition_due::text,
-              a.school_fee_due::text,a.total_due::text
+              a.id AS account_id,a.tuition_percentage,a.tuition_due,
+              a.school_fee_due,a.total_due
        FROM academic_semester_enrollments e
        JOIN student_semester_accounts a
          ON a.enrollment_id=e.id AND a.institution_id=e.institution_id
