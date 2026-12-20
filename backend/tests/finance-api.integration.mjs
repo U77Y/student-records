@@ -427,23 +427,28 @@ try {
   assert.equal(registryLookup.data.students[0].id, studentId, 'Finance student lookup must return the authoritative Registry record');
   assert.equal(registryLookup.data.students[0].registrationNumber, 'NEM-TEST-001');
 
+  const tuitionScheduleBlocked = await request('/api/finance/fees/schedules', {
+    method:'POST',cookie:hodCookie,
+    body:{programmeName:'Diploma in Nursing',cohortYear:2026,academicYear:'2026/2027',feeCode:'TUITION',feeName:'Tuition fee',amount:1800000}
+  });
+  assert.equal(tuitionScheduleBlocked.response.status,409,'Tuition and school fees must be assessed only through the 50-30-20 programme plan');
   const staffFeeScheduleDenied = await request('/api/finance/fees/schedules', {
     method: 'POST', cookie: staffCookie,
     body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
-      feeCode: 'TUITION', feeName: 'Tuition fee', amount: 1800000 }
+      feeCode: 'REGISTRATION', feeName: 'Registration fee', amount: 1800000 }
   });
   assert.equal(staffFeeScheduleDenied.response.status, 403, 'Finance staff may read fee data but cannot configure fee schedules');
   const createdFeeSchedule = await request('/api/finance/fees/schedules', {
     method: 'POST', cookie: hodCookie,
     body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
-      feeCode: 'TUITION', feeName: 'Tuition fee', amount: 1800000, dueDate: '2027-01-31' }
+      feeCode: 'REGISTRATION', feeName: 'Registration fee', amount: 1800000, dueDate: '2027-01-31' }
   });
   assert.equal(createdFeeSchedule.response.status, 201, `HOD fee schedule creation failed: ${JSON.stringify(createdFeeSchedule.data)}`);
   const feeScheduleId = createdFeeSchedule.data.schedule.id;
   const duplicateFeeSchedule = await request('/api/finance/fees/schedules', {
     method: 'POST', cookie: hodCookie,
     body: { programmeName: 'Diploma in Nursing', cohortYear: 2026, academicYear: '2026/2027',
-      feeCode: 'TUITION', feeName: 'Tuition fee', amount: 1800000 }
+      feeCode: 'REGISTRATION', feeName: 'Registration fee', amount: 1800000 }
   });
   assert.equal(duplicateFeeSchedule.response.status, 409, 'Duplicate fee schedule identity must be rejected');
   const feeAssessment = await request('/api/finance/fees/assessments', {
