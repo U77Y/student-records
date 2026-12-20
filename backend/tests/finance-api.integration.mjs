@@ -777,6 +777,108 @@ try {
   assert.equal(yearThreeEligibility.data.eligibility.eligibleToIssueExamNumber,false);
   assert.ok(Number(yearThreeEligibility.data.eligibility.previousDebt)>0,'Prior semester debts must carry into Year 3');
 
+  // Prove cumulative 50/30/20 charges and carried arrears with exact amounts.
+  const semester2Eligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=2',{cookie:hodCookie});
+  assert.equal(semester2Eligibility.data.eligibility.requiredPaymentLimit,'1000000.00');
+  assert.equal(semester2Eligibility.data.eligibility.amountOutstandingToLimit,'400000.00');
+  assert.equal(semester2Eligibility.data.eligibility.schoolFeeSatisfied,false,
+    'Semester 1 school fee payment must not satisfy the new Semester 2 school fee');
+  const semester3Eligibility = await request('/api/academic/eligibility?studentId='+semesterStudentId+'&academicYear=2026%2F2027&semesterNumber=3',{cookie:hodCookie});
+  assert.equal(semester3Eligibility.data.eligibility.requiredPaymentLimit,'1300000.00');
+  assert.equal(semester3Eligibility.data.eligibility.previousDebt,'400000.00');
+  assert.equal(yearThreeEligibility.data.eligibility.previousDebt,'700000.00',
+    'Outstanding Semester 2, Semester 3 and Year 2 charges must be carried forward after applying verified Semester 1 payments');
+  assert.equal(yearThreeEligibility.data.eligibility.requiredPaymentLimit,'1900000.00');
+
+  // Academic Records: course catalogue, offering, course enrollment, weighted marks,
+  // configurable grading scale, immutable publication and student transcript access.
+  const course = await request('/api/academic/courses',{
+    method:'POST',cookie:hodCookie,
+    body:{courseCode:'NUR101',courseName:'Human Anatomy',programmeName:'Diploma in Nursing',
+      yearOfStudy:1,semesterNumber:1,creditUnits:3}
+  });
+  assert.equal(course.response.status,201,JSON.stringify(course.data));
+  const offering = await request('/api/academic/offerings',{
+    method:'POST',cookie:hodCookie,
+    body:{courseId:course.data.course.id,academicYear:'2026/2027',semesterNumber:1,yearOfStudy:1}
+  });
+  assert.equal(offering.response.status,201,JSON.stringify(offering.data));
+  const courseEnrollment = await request('/api/academic/course-enrollments',{
+    method:'POST',cookie:hodCookie,
+    body:{semesterEnrollmentId:enrollment1.data.enrollment.id,offeringId:offering.data.offering.id}
+  });
+  assert.equal(courseEnrollment.response.status,201,JSON.stringify(courseEnrollment.data));
+  const ca = await request('/api/academic/offerings/'+offering.data.offering.id+'/assessments',{
+    method:'POST',cookie:hodCookie,
+    body:{componentCode:'CA',componentName:'Continuous Assessment',componentType:'continuous',maxScore:100,weightPercent:40}
+  });
+  assert.equal(ca.response.status,201,JSON.stringify(ca.data));
+  const finalExam = await request('/api/academic/offerings/'+offering.data.offering.id+'/assessments',{
+    method:'POST',cookie:hodCookie,
+    body:{componentCode:'FINAL',componentName:'Final Examination',componentType:'final_exam',maxScore:100,weightPercent:60}
+  });
+  assert.equal(finalExam.response.status,201,JSON.stringify(finalExam.data));
+  const weightOverflow = await request('/api/academic/offerings/'+offering.data.offering.id+'/assessments',{
+    method:'POST',cookie:hodCookie,
+    body:{componentCode:'EXTRA',componentName:'Extra Assessment',componentType:'other',maxScore:100,weightPercent:1}
+  });
+  assert.equal(weightOverflow.response.status,409,'Assessment weights must never exceed 100 percent');
+  const caMark = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:courseEnrollment.data.courseEnrollment.id,componentId:ca.data.assessment.id,score:80,reason:'Initial continuous assessment entry'}
+  });
+  assert.equal(caMark.response.status,200,JSON.stringify(caMark.data));
+  const caCorrection = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:courseEnrollment.data.courseEnrollment.id,componentId:ca.data.assessment.id,score:82,reason:'Corrected mark after script recheck'}
+  });
+  assert.equal(caCorrection.response.status,200);
+  const examMark = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:courseEnrollment.data.courseEnrollment.id,componentId:finalExam.data.assessment.id,score:70,reason:'Final examination mark entered'}
+  });
+  assert.equal(examMark.response.status,200,JSON.stringify(examMark.data));
+  const markEvents = await pool.query(
+    'SELECT COUNT(*)::int AS count FROM academic_mark_events WHERE institution_id=$1 AND mark_id=$2',
+    [fixtures.institution,caMark.data.mark.id]
+  );
+  assert.equal(markEvents.rows[0].count,2,'Initial mark and correction must both remain in append-only history');
+  const gradingBands = [
+    ['F',0,39.99,0,'Fail'],['D',40,49.99,1,'Pass'],['C',50,69.99,2,'Credit'],
+    ['B',70,79.99,3,'Merit'],['A',80,100,4,'Distinction']
+  ];
+  for(const [gradeCode,minScore,maxScore,gradePoint,classification] of gradingBands){
+    const grade = await request('/api/academic/grading-scale',{
+      method:'POST',cookie:hodCookie,
+      body:{gradeCode,minScore,maxScore,gradePoint,classification}
+    });
+    assert.equal(grade.response.status,201,JSON.stringify(grade.data));
+  }
+  const overlappingGrade = await request('/api/academic/grading-scale',{
+    method:'POST',cookie:hodCookie,
+    body:{gradeCode:'A1',minScore:80,maxScore:100,gradePoint:4.5,classification:'Overlap'}
+  });
+  assert.equal(overlappingGrade.response.status,409,'Overlapping grade bands must be rejected');
+  const publishedResults = await request('/api/academic/results/publish',{
+    method:'POST',cookie:hodCookie,body:{semesterEnrollmentId:enrollment1.data.enrollment.id}
+  });
+  assert.equal(publishedResults.response.status,201,JSON.stringify(publishedResults.data));
+  assert.equal(Number(publishedResults.data.results[0].total_score),74.8);
+  assert.equal(publishedResults.data.results[0].grade_code,'B');
+  const blockedMarkCorrection = await request('/api/academic/marks',{
+    method:'POST',cookie:hodCookie,
+    body:{courseEnrollmentId:courseEnrollment.data.courseEnrollment.id,componentId:ca.data.assessment.id,score:90,reason:'Attempt to alter published result'}
+  });
+  assert.equal(blockedMarkCorrection.response.status,409,'Published results must not be changed by later mark edits');
+  const transcript = await request('/api/academic/transcripts/'+semesterStudentId,{cookie:hodCookie});
+  assert.equal(transcript.response.status,200);
+  assert.equal(transcript.data.transcript.length,1);
+  assert.equal(transcript.data.transcript[0].grade,'B');
+  const studentTranscript = await request('/api/academic/transcripts/'+semesterStudentId,{cookie:studentCookie});
+  assert.equal(studentTranscript.response.status,200,'Student portal account can view its own published transcript');
+  const crossStudentTranscript = await request('/api/academic/transcripts/'+studentId,{cookie:studentCookie});
+  assert.equal(crossStudentTranscript.response.status,404,'Student must not access another student transcript');
+
   // Finance may override exam-number issuance/eligibility for a recorded reason,
   // but the mandatory school fee and full-payment slip-print limit remain enforced.
   const exceptionStudentId = (await pool.query(
