@@ -95,7 +95,7 @@ jobs:
       - name: Build API for integration tests
         run: npm run build
       - name: Smoke test root npm run dev runtime
-        working-directory: ..
+        working-directory: .
         env:
           NODE_ENV: test
           SESSION_SECRET: root-runtime-smoke-session-secret-at-least-32-characters
