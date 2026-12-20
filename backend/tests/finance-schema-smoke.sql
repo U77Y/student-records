@@ -162,6 +162,27 @@ BEGIN
   IF to_regclass('public.idx_finance_payments_student_id') IS NULL THEN
     RAISE EXCEPTION 'Finance Student Registry lookup index was not created';
   END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='users' AND column_name='student_id'
+  ) OR to_regclass('public.users_student_portal_account_unique') IS NULL THEN
+    RAISE EXCEPTION 'Student portal account link or one-account-per-student index is missing';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='student_exam_numbers'
+      AND column_name='student_name_snapshot'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='student_exam_numbers'
+      AND column_name='nactvet_number_snapshot'
+  ) THEN
+    RAISE EXCEPTION 'Exam Number identity snapshots are missing';
+  END IF;
+  IF (SELECT COUNT(*) FROM permissions
+      WHERE code IN ('students.portal.manage','student.portal.access')) <> 2 THEN
+    RAISE EXCEPTION 'Student Portal permissions were not seeded';
+  END IF;
   IF to_regclass('public.fee_schedules') IS NULL
      OR to_regclass('public.student_fee_assessments') IS NULL
      OR to_regclass('public.student_fee_adjustments') IS NULL
