@@ -63,6 +63,8 @@ studentsRouter.get('/', requireAuth, requirePermission('students.read'), async (
        WHERE s.institution_id = $1
          AND ($2::text = '' OR
               s.registration_number ILIKE '%' || $2 || '%' OR
+              s.nemahai_student_id ILIKE '%' || $2 || '%' OR
+              COALESCE(s.nactvet_number, '') ILIKE '%' || $2 || '%' OR
               s.first_name ILIKE '%' || $2 || '%' OR
               COALESCE(s.middle_name, '') ILIKE '%' || $2 || '%' OR
               s.last_name ILIKE '%' || $2 || '%' OR
@@ -80,6 +82,8 @@ studentsRouter.get('/', requireAuth, requirePermission('students.read'), async (
        WHERE s.institution_id = $1
          AND ($2::text = '' OR
               s.registration_number ILIKE '%' || $2 || '%' OR
+              s.nemahai_student_id ILIKE '%' || $2 || '%' OR
+              COALESCE(s.nactvet_number, '') ILIKE '%' || $2 || '%' OR
               s.first_name ILIKE '%' || $2 || '%' OR
               COALESCE(s.middle_name, '') ILIKE '%' || $2 || '%' OR
               s.last_name ILIKE '%' || $2 || '%' OR
